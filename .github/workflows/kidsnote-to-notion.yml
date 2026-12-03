@@ -1,11 +1,16 @@
 # Kidsnote → Notion mirror
 #
-# COOKIE-BASED EXECUTION. Kidsnote's login flow can no longer be driven by
-# a headless HTTP client (the page is a Next.js SPA), so the workflow
-# relies on a `sessionid` cookie the operator extracts manually from a
-# logged-in browser session (Chrome F12 → Application → Cookies) and
-# stores in the KIDSNOTE_SESSION_COOKIE secret. That cookie typically
-# lasts ~30 days; when it expires, re-extract and re-run.
+# Auth: the `sessionid` cookie in KIDSNOTE_SESSION_COOKIE, with
+# `--auth-mode auto`. If that cookie is dead the mirror logs in with
+# KIDSNOTE_USERNAME / KIDSNOTE_PASSWORD, uses the fresh cookie, and writes it
+# back into the secret (GH_SECRETS_PAT) so the next run reuses it.
+#
+# It also retries once when the run dies on a 401. The probe in auto mode can
+# pass a cookie that expires seconds later: the cookie dies a fixed time after
+# the login that minted it, and that login happened at this same time of day,
+# so the probe and the expiry land on top of each other (2026-12-02). The
+# retry's probe then sees the dead cookie and logs in. Nothing here assumes a
+# cookie lifetime, which Kidsnote has already changed once (30 → 14 days).
 #
 # Dedup: each new Notion page records the kidsnote `Report ID`. Subsequent
 # runs query the DB once at startup and skip reports whose id is already
@@ -13,6 +18,9 @@
 #
 # Required GitHub repository secrets (Settings → Secrets and variables → Actions):
 #   KIDSNOTE_SESSION_COOKIE   value of the `sessionid` cookie for kidsnote.com
+#   KIDSNOTE_USERNAME         \ login used only when the cookie is dead
+#   KIDSNOTE_PASSWORD         /
+#   GH_SECRETS_PAT            PAT that may write repo secrets (saves the new cookie)
 #   NOTION_TOKEN              internal integration token from notion.so/profile/integrations
 #   NOTION_DATABASE_ID        32-char hex id from your Notion DB URL
 
@@ -191,8 +199,11 @@ jobs:
           ollama pull llama3.1:8b
 
       - name: Mirror Kidsnote → Notion
+        id: mirror
         env:
           KIDSNOTE_SESSION_COOKIE: ${{ secrets.KIDSNOTE_SESSION_COOKIE }}
+          KIDSNOTE_USERNAME: ${{ secrets.KIDSNOTE_USERNAME }}
+          KIDSNOTE_PASSWORD: ${{ secrets.KIDSNOTE_PASSWORD }}
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
           # Tell notion_mirror.py where Ollama lives + which model to use
@@ -240,7 +251,45 @@ jobs:
           if [ "${INPUT_FORCE_REFRESH:-}" = "on" ]; then
             ARGS+=( "--force-refresh" )
           fi
-          python tools/kidsnote_fetch/fetch.py "${ARGS[@]}"
+
+          # auto: 쿠키가 죽었으면 로그인하고 새 쿠키를 SESSION_OUT 에 남긴다.
+          SESSION_OUT="${RUNNER_TEMP}/kidsnote-session"
+          ARGS+=( "--session-out" "${SESSION_OUT}" )
+          LOG="${RUNNER_TEMP}/mirror.log"
+
+          # 401 로 죽었을 때만 한 번 더 돈다. 두 번째 실행의 probe 는 죽은
+          # 쿠키를 보고 로그인한다. 다른 실패(노션·네트워크)는 그대로 실패.
+          for attempt in 1 2; do
+            set +e
+            python tools/kidsnote_fetch/fetch.py "${ARGS[@]}" 2>&1 | tee "${LOG}"
+            rc=${PIPESTATUS[0]}
+            set -e
+            [ "${rc}" -eq 0 ] && break
+            if [ "${attempt}" -eq 1 ] && grep -qE 'session not logged in|401 Client Error' "${LOG}"; then
+              echo "::warning::Kidsnote 401 - 쿠키가 실행 중에 만료된 것으로 보고 다시 시도합니다."
+              # 첫 실행이 이미 새 쿠키를 받았다면 그걸 쓴다. 아니면 옛 쿠키로
+              # 다시 probe 해서 죽은 걸 확인하고 로그인한다.
+              if [ -s "${SESSION_OUT}" ]; then
+                KIDSNOTE_SESSION_COOKIE="$(cat "${SESSION_OUT}")"
+                export KIDSNOTE_SESSION_COOKIE
+              fi
+              continue
+            fi
+            exit "${rc}"
+          done
+
+      # 미러가 실패해도 새 쿠키는 저장한다 — 로그인은 이미 했으니 버리면
+      # 다음 실행이 또 로그인한다.
+      - name: Store refreshed cookie
+        if: ${{ always() && steps.mirror.outcome != 'skipped' }}
+        env:
+          RAW_TOKEN: ${{ secrets.GH_SECRETS_PAT }}
+        run: |
+          if [ -s "${RUNNER_TEMP}/kidsnote-session" ]; then
+            .github/scripts/store-session-secret.sh "${RUNNER_TEMP}/kidsnote-session"
+          else
+            echo "쿠키를 새로 받지 않았음 - 저장할 것 없음"
+          fi
 
       - name: Verify required secrets were present
         if: failure()
@@ -254,3 +303,7 @@ jobs:
               echo "::error::repo secret '$s' is empty or unset"
             fi
           done
+
+      - name: Clean up
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/kidsnote-session" "${RUNNER_TEMP}/mirror.log"

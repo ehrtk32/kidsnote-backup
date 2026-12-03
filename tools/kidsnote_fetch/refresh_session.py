@@ -1,9 +1,10 @@
 """Keep KIDSNOTE_SESSION_COOKIE alive without a human in the loop.
 
-The cookie Kidsnote hands out lives 30 days from the login that minted it and
-does not slide when the mirror uses it, so it dies on a predictable monthly
-cadence and every mirror run after that fails until someone re-extracts it by
-hand. This script does that re-extraction: probe the stored cookie, and only
+The cookie Kidsnote hands out dies a fixed time after the login that minted it
+(30 days, 14 since 2026-11) and does not slide when the mirror uses it, so
+every mirror run after that point would fail until someone re-extracts it by
+hand. The mirror also heals itself (auto mode + retry on 401); this is the
+cheap daily check. This script does that re-extraction: probe the stored cookie, and only
 when it is actually dead trade the stored credentials for a fresh one.
 
 It deliberately does NOT log in every run. Kidsnote tracks concurrent sessions
@@ -57,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
                          "still works. Used to prove the login path works "
                          "before the cookie actually expires; on success the "
                          "fresh cookie replaces the stored one, which also "
-                         "restarts the 30-day clock.")
+                         "restarts the expiry clock.")
     ap.add_argument("--verbose", "-v", action="store_true")
     args = ap.parse_args(argv)
 

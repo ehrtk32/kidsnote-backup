@@ -445,10 +445,17 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
 - 로컬 자격증명은 `static-export/.env`(git 미추적), CI는 repo Secrets. `.env`에 남은 `WP_*`
   값은 WordPress를 쓰던 시절의 레거시로 현재 파이프라인에서 쓰이지 않는다. 값에 공백이
   있어서 `source .env`는 깨진다 — 두 스크립트 모두 자체 파서로 읽는다.
-- **`KIDSNOTE_SESSION_COOKIE`는 로그인 시점부터 정확히 30일 뒤 만료된다.** 사용해도 연장되지
-  않는다. `kidsnote-session-refresh.yml`이 매일 02:40 KST에 쿠키를 probe하고, 죽은 날에만
-  로그인해 시크릿을 다시 쓴다(2026-09-08 자동화, 전 구간 검증 완료). 매일 로그인하지 않는
-  이유는 키즈노트가 동시 세션을 추적(`already_login`)하고 계정을 `blocked` 처리할 수 있어서다.
+- **`KIDSNOTE_SESSION_COOKIE`는 로그인 시점부터 정해진 기간 뒤 만료된다.** 사용해도 연장되지
+  않는다. 기간은 30일이었다가 2026-11 에 14일로 바뀌었다 — 코드는 기간을 가정하지 않는다.
+  쿠키를 살리는 길은 두 개다:
+  ① `kidsnote-session-refresh.yml`(KST 19:30)이 probe 하고 죽은 날에만 로그인한다.
+  ② 미러(`kidsnote-to-notion.yml`)가 `--auth-mode auto` 로 돌고, **401 로 죽으면 한 번 더 돈다.**
+  새로 받은 쿠키는 둘 다 `.github/scripts/store-session-secret.sh` 로 시크릿에 쓴다.
+  ①만으로는 모자란다. probe 가 쿠키를 만든 로그인과 같은 시각에 돌아서 만료와 몇 초 차이로
+  겹치고, 곧 죽을 쿠키를 통과시킨다(2026-12-02: probe 19:30:26, 만료 ~19:30:45, 20:00 미러 401 →
+  하루 공백). 재시도의 probe 는 죽은 쿠키를 보고 로그인한다.
+  매일 로그인하지 않는 이유는 키즈노트가 동시 세션을 추적(`already_login`)하고 계정을
+  `blocked` 처리할 수 있어서다.
 - **헤드리스 로그인은 가능하다.** 예전 주석의 "SPA라 불가능"은 틀렸다. 로그인 폼은 평범한
   JSON을 `POST /api/web/login/`으로 보낸다(axios `baseURL`이 `/api`, 경로는 로그인 번들이
   아니라 공유 청크에 있다). 페이로드는 `{username, password, remember_me}`이고 캡차가 없다.

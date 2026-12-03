@@ -1,15 +1,19 @@
 # Keep KIDSNOTE_SESSION_COOKIE alive.
 #
-# Kidsnote's sessionid is valid for 30 days from the login that minted it and
-# does not slide when the mirror uses it, so it dies on a predictable monthly
-# cadence. Before this workflow existed every mirror run after that point
-# failed until someone logged in by hand, copied the cookie out of Chrome and
-# pasted it into the repo secret.
+# Kidsnote's sessionid dies a fixed time after the login that minted it and
+# does not slide when the mirror uses it. The lifetime has changed under us
+# (30 days, then 14 in 2026-11), so nothing here assumes one.
 #
 # This runs daily but only *probes* the cookie; it logs in and rewrites the
-# secret on the one day a month the probe fails. Kidsnote tracks concurrent
-# sessions (`already_login`) and can flag an account as `blocked`, so logging
-# in every day would be both wasteful and risky.
+# secret only on a day the probe fails. Kidsnote tracks concurrent sessions
+# (`already_login`) and can flag an account as `blocked`, so logging in every
+# day would be both wasteful and risky.
+#
+# This probe alone is not enough. It runs at the same time of day as the login
+# that minted the cookie, so it lands within seconds of the expiry and can
+# pass a cookie that dies moments later (2026-12-02: probe 19:30:26 KST,
+# expiry ~19:30:45, mirror 401 at 20:00). The mirror therefore heals itself
+# too -- see kidsnote-to-notion.yml. This job is the early, cheap check.
 #
 # Required repository secrets:
 #   KIDSNOTE_USERNAME    Kidsnote login id
@@ -77,51 +81,11 @@ jobs:
           fi
           python tools/kidsnote_fetch/refresh_session.py "${ARGS[@]}"
 
-      # Piped through stdin rather than --body so the cookie never lands in a
-      # command line or the process table.
-      #
-      # The token is trimmed before use: a stray newline from `echo` or a
-      # textarea rides along into the Authorization header and GitHub answers
-      # 401 Bad credentials, which reads identically to a revoked token.
       - name: Store refreshed cookie
         if: ${{ steps.refresh.outputs.refreshed == 'true' }}
         env:
           RAW_TOKEN: ${{ secrets.GH_SECRETS_PAT }}
-        run: |
-          set -eu
-          if [ -z "${RAW_TOKEN:-}" ]; then
-            echo "::error::Cookie was refreshed but GH_SECRETS_PAT is unset, so it cannot be saved."
-            exit 1
-          fi
-
-          GH_TOKEN="$(printf %s "${RAW_TOKEN}" | tr -d '[:space:]')"
-          export GH_TOKEN
-
-          # Shape only - never the value. Enough to tell a truncated paste or a
-          # fine-grained token from a classic one without leaking anything.
-          raw_len=${#RAW_TOKEN}
-          trimmed_len=${#GH_TOKEN}
-          echo "token: length ${trimmed_len} (raw ${raw_len}), prefix ${GH_TOKEN%%_*}_"
-          if [ "${raw_len}" -ne "${trimmed_len}" ]; then
-            echo "::warning::GH_SECRETS_PAT contained whitespace; trimmed before use."
-          fi
-
-          if ! who="$(gh api user -q .login 2>&1)"; then
-            echo "::error::GH_SECRETS_PAT does not authenticate: ${who}"
-            exit 1
-          fi
-          echo "authenticated as ${who}"
-
-          if ! gh api "repos/${GITHUB_REPOSITORY}/actions/secrets/public-key" \
-                 -q .key_id > /dev/null 2>&1; then
-            echo "::error::Token authenticates but cannot read this repo's secrets. A classic token needs the 'repo' scope; a fine-grained one needs Secrets: Read and write plus access to this repository."
-            exit 1
-          fi
-
-          gh secret set KIDSNOTE_SESSION_COOKIE \
-            --repo "${GITHUB_REPOSITORY}" \
-            < "${RUNNER_TEMP}/kidsnote-session"
-          echo "KIDSNOTE_SESSION_COOKIE updated."
+        run: .github/scripts/store-session-secret.sh "${RUNNER_TEMP}/kidsnote-session"
 
       - name: Clean up
         if: always()
