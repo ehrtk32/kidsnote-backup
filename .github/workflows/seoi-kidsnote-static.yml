@@ -58,12 +58,18 @@ jobs:
       - name: Install export dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests
+          # boto3: 미디어를 R2 에 올린다(S3 호환 API). R2 자격증명이 없으면 안 쓴다.
+          pip install requests boto3
 
       - name: Export Notion data to static files
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+          # 있으면 미디어가 dist 가 아니라 R2 로 간다. 배포 묶음이 5.4GB 에서
+          # 몇 MB 로 줄고, 이미 R2 에 있는 파일은 다시 받지 않는다.
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '88b28a9c6734bd6185852a2804db5469' }}
           PYTHONUNBUFFERED: "1"
           EXPORT_LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.limit || '' }}
         run: |
@@ -84,9 +90,12 @@ jobs:
           exit 1
 
       - name: Check Cloudflare Pages limits
+        env:
+          R2_CONFIGURED: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
         run: |
           python - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           report = json.loads(Path("static-export/dist/export-report.json").read_text())
@@ -97,6 +106,10 @@ jobs:
               raise SystemExit("Cloudflare Pages single file size limit exceeded")
           if report.get("missing_media_count", 0):
               raise SystemExit("Some Notion media files were not downloaded")
+          # R2 시크릿이 있는데 dist 로 떨어졌다면 설정이 반쯤 깨진 것이다.
+          # 그대로 배포하면 사진이 하나도 없는 사이트가 나간다.
+          if os.environ.get("R2_CONFIGURED") == "true" and report.get("media_store") != "r2":
+              raise SystemExit("R2 secrets are set but the export did not use R2")
           PY
 
       # 새 알림장 알림용: 배포 **전** 라이브 목록을 떠 둔다. 배포 뒤 dist 와

@@ -334,11 +334,90 @@ class NotionClient:
             cursor = data.get("next_cursor")
 
 
+class R2MediaStore:
+    """키즈노트 사진·영상을 R2 버킷에 둔다.
+
+    예전에는 미디어가 dist/wp-content/ 에 있어서 배포 묶음이 5.4GB 였다.
+    Pages 는 배포마다 묶음 전체가 있어야 하고 CI 는 빈 dist/ 로 시작하니,
+    화면 한 줄을 고쳐도 5.4GB 를 Notion 에서 다시 받느라 40분이 걸렸다.
+
+    이제 R2 가 그 캐시다. 실행 시작에 키 목록을 한 번 받아 두고, 이미 있는
+    파일은 건너뛰고, 없는 것만 Notion 에서 받아 올린다. 키는 사이트 주소와
+    **똑같은** 경로다(wp-content/uploads/YYYY/MM/...) — 좋아요·댓글·사진 주소가
+    그 경로에 묶여 있다. 내주는 쪽은 functions/wp-content/[[path]].js.
+
+    지우지 않는다. Notion 에서 글이 사라져도 R2 의 파일은 남는다 — 몇 MB 라
+    정리할 이유보다 잘못 지울 위험이 크다.
+    """
+
+    PREFIX = "wp-content/uploads/"
+
+    def __init__(self, account_id: str, key_id: str, secret: str, bucket: str) -> None:
+        import boto3  # R2 를 쓸 때만 필요하다.
+        from botocore.config import Config
+
+        self.bucket = bucket
+        self.client = boto3.client(
+            "s3",
+            endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
+            aws_access_key_id=key_id,
+            aws_secret_access_key=secret,
+            region_name="auto",
+            config=Config(retries={"max_attempts": 8, "mode": "standard"}),
+        )
+        self.uploaded = 0
+        self.uploaded_bytes = 0
+        # (디렉터리, 확장자 뺀 이름) → 키. 사진 7천 장을 매번 훑지 않으려고.
+        self.index: dict[tuple[str, str], str] = {}
+        paginator = self.client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=self.PREFIX):
+            for obj in page.get("Contents") or []:
+                self._remember(obj["Key"])
+        print(f"R2 {bucket}: {len(self.index)} media objects already stored", flush=True)
+
+    def _remember(self, key: str) -> None:
+        directory, _, name = key.rpartition("/")
+        stem = name.rsplit(".", 1)[0]
+        current = self.index.get((directory, stem))
+        if current is None or key < current:
+            self.index[(directory, stem)] = key
+
+    def find(self, directory: str, stem: str) -> str | None:
+        return self.index.get((directory, stem)) or self.index.get((directory, f"{stem}-rotated"))
+
+    def put(self, key: str, body: bytes, content_type: str) -> None:
+        self.client.put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=content_type)
+        self._remember(key)
+        self.uploaded += 1
+        self.uploaded_bytes += len(body)
+
+
+def r2_store_from_settings(env_file_values: dict[str, str]) -> R2MediaStore | None:
+    """R2 자격증명이 있으면 R2 를, 없으면 None(옛 방식: dist 에 파일)."""
+    key_id = env_value(env_file_values, "R2_ACCESS_KEY_ID")
+    secret = env_value(env_file_values, "R2_SECRET_ACCESS_KEY")
+    if not key_id or not secret:
+        return None
+    return R2MediaStore(
+        account_id=require_value(env_file_values, "CLOUDFLARE_ACCOUNT_ID"),
+        key_id=key_id,
+        secret=secret,
+        bucket=env_value(env_file_values, "R2_BUCKET", "kidsnote-media"),
+    )
+
+
 class StaticRenderer:
-    def __init__(self, notion: NotionClient, out_dir: Path, download_media: bool) -> None:
+    def __init__(
+        self,
+        notion: NotionClient,
+        out_dir: Path,
+        download_media: bool,
+        r2: R2MediaStore | None = None,
+    ) -> None:
         self.notion = notion
         self.out_dir = out_dir
         self.download_media = download_media
+        self.r2 = r2
         # 미디어도 수천 건이라 같은 이유로 재시도가 필요하다.
         self.session = build_retrying_session()
         self.media_indexes: dict[str, int] = {}
@@ -475,8 +554,14 @@ class StaticRenderer:
         year, month = date_parts(page.date)
         stem = safe_filename(f"kidsnote-{page.report_id}-{kind}{suffix}", f"kidsnote-{page.report_id}-{kind}{suffix}")
         upload_dir = self.out_dir / "wp-content/uploads" / year / month
+        r2_dir = f"wp-content/uploads/{year}/{month}"
 
-        cached = self.find_cached_media(upload_dir, stem)
+        if self.r2 is not None:
+            stored = self.r2.find(r2_dir, stem)
+            if stored:
+                return "/" + stored, mimetypes.guess_type(stored)[0] or ""
+
+        cached = None if self.r2 is not None else self.find_cached_media(upload_dir, stem)
         if cached:
             self.used_media_paths.add(cached.resolve())
             return "/" + cached.relative_to(self.out_dir).as_posix(), mimetypes.guess_type(cached.name)[0] or ""
@@ -493,6 +578,16 @@ class StaticRenderer:
 
         content_type = response.headers.get("Content-Type") or "application/octet-stream"
         extension = infer_extension(content_type, url)
+
+        if self.r2 is not None:
+            key = f"{r2_dir}/{stem}{extension}"
+            try:
+                self.r2.put(key, response.content, content_type)
+            except Exception as exc:
+                self.missing_media.append(f"{page.report_id}:{key} (R2 upload: {exc})")
+                return url, ""
+            return "/" + key, content_type
+
         target = upload_dir / f"{stem}{extension}"
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists() or target.stat().st_size != len(response.content):
@@ -625,7 +720,15 @@ def main() -> int:
         database_id=require_value(env_file_values, "NOTION_DATABASE_ID"),
     )
     pages = notion.query_pages(args.limit)
-    renderer = StaticRenderer(notion, out_dir, download_media=not args.skip_media)
+    r2 = None if args.skip_media else r2_store_from_settings(env_file_values)
+    if r2 is not None:
+        # 미디어는 R2 에서 나간다. 옛 실행이 남긴 dist/wp-content 를 두면
+        # 배포 묶음에 그대로 실려 올라간다 — 빠르게 하려던 이유가 사라진다.
+        legacy = out_dir / "wp-content"
+        if legacy.exists():
+            shutil.rmtree(legacy)
+            print("R2 모드: dist/wp-content 를 지웠습니다(미디어는 R2 에서 나갑니다).", flush=True)
+    renderer = StaticRenderer(notion, out_dir, download_media=not args.skip_media, r2=r2)
 
     posts: list[dict[str, Any]] = []
     photos: list[dict[str, Any]] = []
@@ -691,7 +794,9 @@ def main() -> int:
     # 미디어만 담긴다. 그대로 prune 하면 나머지 수 GB 를 전부 지운다 — CI 는
     # 어차피 빈 dist/ 로 시작해 무해하지만, 로컬에서는 CLAUDE.md 가 권하는
     # `--limit 5` 미리보기가 캐시를 통째로 날리는 결과가 된다.
-    if args.limit is None:
+    if r2 is not None:
+        pruned_media_count = 0
+    elif args.limit is None:
         pruned_media_count = prune_unused_media(out_dir, renderer.used_media_paths)
     else:
         pruned_media_count = 0
@@ -702,6 +807,9 @@ def main() -> int:
         "missing_media_count": len(renderer.missing_media),
         "missing_media": renderer.missing_media[:50],
         "pruned_media_count": pruned_media_count,
+        "media_store": "r2" if r2 is not None else "dist",
+        "r2_uploaded_count": r2.uploaded if r2 is not None else 0,
+        "r2_uploaded_bytes": r2.uploaded_bytes if r2 is not None else 0,
         "photo_count": len(photos),
         **stats,
     }
