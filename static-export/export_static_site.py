@@ -890,7 +890,10 @@ INDEX_HTML = """<!doctype html>
   <div class="video-modal" id="videoModal" hidden role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
     <div class="video-modal-panel">
       <header class="video-modal-head">
-        <h3 id="videoModalTitle"></h3>
+        <div class="video-modal-heading">
+          <h3 id="videoModalTitle"></h3>
+          <p class="video-modal-date" id="videoModalDate"></p>
+        </div>
         <button class="video-modal-close" type="button" aria-label="닫기">&times;</button>
       </header>
       <div class="video-modal-frame" id="videoModalFrame"></div>
@@ -2673,6 +2676,16 @@ body.modal-open {
   overflow-wrap: anywhere;
 }
 
+.video-modal-heading {
+  min-width: 0;
+}
+
+.video-modal-date {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .video-modal-close {
   flex: none;
   width: 34px;
@@ -3607,6 +3620,7 @@ APP_JS = """(() => {
   const newPasscodeConfirm = document.getElementById("newPasscodeConfirm");
   const videoModal = document.getElementById("videoModal");
   const videoModalTitle = document.getElementById("videoModalTitle");
+  const videoModalDate = document.getElementById("videoModalDate");
   const videoModalFrame = document.getElementById("videoModalFrame");
   const videoModalLink = document.getElementById("videoModalLink");
   const videoModalClose = document.querySelector(".video-modal-close");
@@ -3971,7 +3985,7 @@ APP_JS = """(() => {
     return childVideos().filter((video) => {
       if (state.activeMonth && monthKey(video) !== state.activeMonth) return false;
       if (!query) return true;
-      return normalize([video.title, video.date, video.summary].join(" ")).includes(query);
+      return normalize([video.title, videoDateOf(video), video.summary].join(" ")).includes(query);
     });
   }
 
@@ -4124,8 +4138,16 @@ APP_JS = """(() => {
   // 알림장·앨범·공지가 쓰는 .entry 행을 그대로 쓴다. .entry 가 이미
   // width/border/background 를 눕혀 둬서 <button> 에 그대로 붙는다.
   // 영상 탭과 홈이 같이 쓴다 — 두 벌로 두면 한쪽만 고치는 일이 생긴다.
+  // 영상의 날짜. 폴더 동기화·업로드로 들어온 영상은 video_date 가 비어 있어서
+  // 등록 시각으로 대신한다 — 비워 두면 언제 올라온 영상인지 알 길이 없다.
+  function videoDateOf(video) {
+    if (video.date) return video.date;
+    return video.created_at ? koreaDateKey(new Date(video.created_at)) : "";
+  }
+
   function videoRow(video) {
-    const date = video.date ? `<span>${escapeHtml(video.date)}</span>` : "";
+    const dateText = videoDateOf(video);
+    const date = dateText ? `<span>${escapeHtml(dateText)}</span>` : "";
     const summary = video.summary
       ? `<span class="entry-summary">${escapeHtml(video.summary)}</span>`
       : "";
@@ -5533,6 +5555,8 @@ APP_JS = """(() => {
     const video = state.videos.find((item) => item.id === id);
     if (!video) return;
     videoModalTitle.textContent = video.title;
+    videoModalDate.textContent = videoDateOf(video);
+    videoModalDate.hidden = !videoModalDate.textContent;
     videoModalLink.dataset.videoId = video.id;
     renderVideoSteps(video.id);
 
@@ -5783,7 +5807,7 @@ APP_JS = """(() => {
         key: video.id,
         id: video.id,
         source: video.source,
-        date: video.date || (video.created_at ? koreaDateKey(new Date(video.created_at)) : ""),
+        date: videoDateOf(video),
         caption: video.title || "",
       })),
     ];
@@ -6171,7 +6195,12 @@ APP_JS = """(() => {
 
     const cards = shown.map((item) => {
       const like = likeButtonHtml(item.key, item.post_id, state.photoLikes[item.key] || 0);
-      const caption = `<figcaption>${escapeHtml(item.caption || item.date || "")}</figcaption>`;
+      // 영상 타일은 날짜를 보인다. 제목은 대개 IMG_3314 같은 파일 이름이고,
+      // 폰에서 타일 폭(~110px)에 둘 다 넣으면 하트와 겹친다. 제목은 목록·상세에 있다.
+      const label = item.kind === "video"
+        ? (item.date || item.caption)
+        : (item.caption || item.date);
+      const caption = `<figcaption>${escapeHtml(label || "")}</figcaption>`;
       if (item.kind === "video") {
         return `<figure class="photo-cell video-cell" data-video-id="${escapeHtml(item.id)}">`
           + thumbOf(item) + like + caption + "</figure>";
