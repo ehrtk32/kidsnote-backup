@@ -143,15 +143,22 @@ gh run list -R ehrtk32/kidsnote-backup -L 5
 `run_daily_export.sh`를 쓰고, 배포 전 `dist/data/posts.json`의 글 수가 라이브
 (`https://seoi-kidsnote.pages.dev/data/posts.json`) 이상인지 확인한다.
 
-**`--clean` 주의.** `dist/`의 `wp-content/`는 미디어 캐시로 재사용된다(`find_cached_media`).
-덕분에 전체 재-export도 ~4분이면 끝나지만, `--clean`을 주면 5.4GB를 전부 다시 내려받는다.
-`--limit`은 안전하다 — 일부만 렌더한 실행은 미디어 정리를 건너뛴다(예전엔 안 그랬고, 그래서
-`--limit 5` 미리보기가 캐시를 통째로 날렸다).
+**키즈노트 사진·영상은 R2 에 있다(2026-12-03).** 버킷 `kidsnote-media`, Pages 바인딩
+`MEDIA`. 키가 사이트 주소와 **같은 경로**다(`wp-content/uploads/YYYY/MM/kidsnote-{id}-image.jpg`)
+— 좋아요·사진 댓글·`/photos/{id}/` 가 전부 그 경로로 묶여 있어서 경로를 바꾸면 다 끊긴다.
+`functions/wp-content/[[path]].js` 가 R2 에서 꺼내 준다(영상용 Range 지원). R2 에 없으면
+정적 파일로 넘기고, 그것도 없으면 404 다(Pages 기본은 index.html 을 200 으로 준다).
 
-**CI에는 미디어 캐시가 없다.** `dist/`가 gitignore 대상이고 워크플로에 `actions/cache`도
-없어서, 매 실행이 빈 `dist/`로 시작해 5.4GB를 다시 받는다. 그래서 새 글이 2건인 날도
-export가 30~40분 걸린다. 금전 비용은 0(public repo)이고 깨지는 것도 없어서 의도적으로
-두고 있다 — 고칠 거면 GitHub Actions 캐시 10GB 한도가 언젠가 조용히 터진다는 점을 감안할 것.
+export 는 시작할 때 버킷 키 목록을 한 번 받고, **없는 것만** Notion 에서 받아 올린다.
+그래서 배포 묶음이 5.4GB 에서 몇 MB 로 줄었고 CI export 가 40분에서 몇 분이 됐다.
+예전엔 Pages 가 배포마다 묶음 전체를 요구하는데 CI 가 빈 `dist/` 로 시작해서, 화면 한 줄
+고쳐도 5.4GB 를 다시 받았다. R2 에서는 지우지 않는다(Notion 에서 글이 사라져도 파일은 남는다).
+
+R2 는 `R2_ACCESS_KEY_ID` + `R2_SECRET_ACCESS_KEY` 가 **둘 다** 있을 때만 쓴다
+(로컬은 `static-export/.env`, CI 는 repo Secrets. 버킷 하나에만 Object Read & Write 인 R2 토큰).
+없으면 옛 방식대로 `dist/wp-content/` 에 받는다 — fork 용. CI 는 둘 다 있는데 export 가
+R2 를 안 썼으면 배포를 막는다(사진 없는 사이트가 나간다). R2 모드 export 는 남아 있던
+`dist/wp-content/` 를 지운다 — 두면 배포 묶음에 실려 빨라진 이유가 사라진다.
 
 **Pages Functions는 `static-export/`에서 배포해야 한다.** wrangler는 `functions/`와
 `wrangler.jsonc`를 **작업 디렉터리 기준**으로 찾는다. 넘겨주는 asset 디렉터리와는 무관하다.
@@ -410,7 +417,6 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
 |---|---|
 | MYBOX 자동 동기화 | 지금은 관리자가 "가져오기" 를 눌러야 한다. 자동화하려면 폴더→자녀 매핑을 저장하고 Worker 가 칠 엔드포인트가 필요 |
 | 삭제 동기화 | MYBOX 에서 지운 영상이 목록에 남는다. 개별 삭제로만 치울 수 있다 |
-| CI 미디어 캐시 | 매 실행 5.4GB 재다운로드. 하루 1회로 줄어 체감은 작다. 안 고치는 것도 선택지 |
 | 살구 정보 | 태어나면 `children` 의 `second` 에 `birth` 를 넣는다. 그 순간 주수 대신 D+ 로 바뀌고, `photo` 를 실제 사진으로 바꾸면서 `illustration: true` 를 지우면 된다 |
 
 ## 운영 메모
