@@ -6046,6 +6046,15 @@ APP_JS = """(() => {
     refreshView();
 
     const done = recorded.length + videos.length - failures.filter((f) => !f.includes("원본")).length;
+
+    // 가족 알림은 묶음당 한 번. 사진은 사본이 올라간 순간 보이므로 원본
+    // 실패와 무관하게 센다. 영상은 기록까지 간 것만.
+    const videosDone = videos.filter((f) => !failures.some((x) => x.startsWith(`${f.name}:`))).length;
+    if (recorded.length || videosDone) {
+      adminRequest("/api/uploads/done", "POST", {
+        child, photos: recorded.length, videos: videosDone,
+      }).catch(() => {});
+    }
     const notes = [];
     if (skipped) notes.push(`${skipped}개는 사진·영상이 아니라 건너뛰었습니다`);
     if (failures.length) notes.push(failures.slice(0, 3).join(" / "));

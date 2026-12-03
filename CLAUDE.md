@@ -408,7 +408,6 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
 
 | | 내용 |
 |---|---|
-| 경보 전달 | `cron-worker/src/index.js` 의 `notify()` 가 로그만 남긴다. 웹훅 한 줄이면 됨. **탐지는 이미 돈다** (신선도·MYBOX 토큰) |
 | MYBOX 자동 동기화 | 지금은 관리자가 "가져오기" 를 눌러야 한다. 자동화하려면 폴더→자녀 매핑을 저장하고 Worker 가 칠 엔드포인트가 필요 |
 | 삭제 동기화 | MYBOX 에서 지운 영상이 목록에 남는다. 개별 삭제로만 치울 수 있다 |
 | CI 미디어 캐시 | 매 실행 5.4GB 재다운로드. 하루 1회로 줄어 체감은 작다. 안 고치는 것도 선택지 |
@@ -430,7 +429,23 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
 - **신선도 확인은 배포 여부가 아니라 결과물을 본다.** 라이브 `data/posts.json` 의
   `exported_at` 이 24시간을 넘기면 경보다. dispatch 가 204 를 받아도 쿠키·노션·export·배포
   중 어디가 죽었을 수 있는데, `exported_at` 이 안 움직이는 것만이 그 전부를 덮는 신호다.
-  경보 전달은 아직 비어 있다(`notify()` 가 로그만 남긴다) — 웹훅 한 줄이면 된다.
+- **알림은 ntfy 로 간다(2026-12-03).** 앱을 따로 만들지 않았다 — 받는 사람은 ntfy 앱에서
+  토픽을 구독한다. 토픽이 둘이고 섞지 않는다:
+
+      NTFY_TOPIC      가족용. 새 키즈노트 글 + 사진·영상 업로드
+                      GitHub 시크릿(정적 워크플로) + Pages 시크릿(production 만)
+      NTFY_OPS_TOPIC  관리자용. cron-worker 의 notify("error") 전부. Worker 시크릿
+
+  새 글은 정적 워크플로가 배포 **전** 라이브 `posts.json` 을 떠 두고 배포 뒤 dist 와
+  id 를 비교해 한 통으로 묶어 보낸다(`.github/scripts/notify-new-posts.py`). 배포 전
+  목록을 못 떴으면 보내지 않는다 — 기준 없이 비교하면 전부가 새 글이 된다.
+  업로드는 브라우저가 묶음을 다 올린 뒤 `/api/uploads/done` 을 한 번 부른다. 사진마다
+  보내면 30장에 폰이 30번 운다. 중간에 끊기면 알림만 빠진다. MYBOX 폴더 동기화는
+  알리지 않는다(upsert 라 다시 누르면 같은 영상이 또 "새 영상" 이 된다).
+  Pages 시크릿을 preview 에 넣지 않은 건 일부러다 — 프리뷰에서 시험 삼아 올린 게
+  가족 폰을 울리면 안 된다.
+  **토픽 이름이 곧 열쇠다.** 아는 사람은 누구나 읽고 쓸 수 있다(사이트가 주소만 알면
+  열리는 것과 같은 수준). 알림 본문에 사이트에 안 보이는 걸 넣지 말 것.
 - 시크릿을 쓰는 워크플로는 PAT가 필요하다(`GH_SECRETS_PAT`). 내장 `GITHUB_TOKEN`은
   `permissions:`를 어떻게 주든 Actions 시크릿을 관리할 수 없다. PAT가 잘못되면 401
   `Bad credentials`가 나오는데, 이는 scope 부족(403)이 아니라 토큰 자체가 무효라는 뜻이다.

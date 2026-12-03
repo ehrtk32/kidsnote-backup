@@ -99,6 +99,16 @@ jobs:
               raise SystemExit("Some Notion media files were not downloaded")
           PY
 
+      # 새 알림장 알림용: 배포 **전** 라이브 목록을 떠 둔다. 배포 뒤 dist 와
+      # 비교해 새로 생긴 글만 알린다. 못 떴으면 알림을 건너뛴다 — 비교할 게
+      # 없는데 보내면 443건 전부가 "새 글" 이 된다.
+      - name: Snapshot live post list
+        if: ${{ github.event_name == 'workflow_run' || inputs.deploy == 'on' }}
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 30 https://seoi-kidsnote.pages.dev/data/posts.json \
+            -o "${RUNNER_TEMP}/live-posts.json" || rm -f "${RUNNER_TEMP}/live-posts.json"
+
       # Runs from static-export/, not the repo root. Wrangler resolves both
       # `functions/` and `wrangler.jsonc` relative to the working directory,
       # never relative to the asset directory it is handed. Deploying
@@ -134,3 +144,12 @@ jobs:
             --project-name seoi-kidsnote \
             --branch main \
             --commit-dirty=true
+
+      # 가족 알림(ntfy). 실패해도 배포는 이미 끝났으니 작업을 실패로 만들지
+      # 않는다. 받는 쪽은 ntfy 앱에서 NTFY_TOPIC 을 구독한 사람 전부다.
+      - name: Notify new posts
+        if: ${{ github.event_name == 'workflow_run' || inputs.deploy == 'on' }}
+        continue-on-error: true
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python3 .github/scripts/notify-new-posts.py "${RUNNER_TEMP}/live-posts.json" static-export/dist/data/posts.json

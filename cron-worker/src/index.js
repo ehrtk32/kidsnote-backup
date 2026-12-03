@@ -36,17 +36,39 @@ const UA = "kidsnote-cron (+https://github.com/ehrtk32/kidsnote-backup)";
 /**
  * 경보 전달 지점.
  *
- * 채널이 아직 정해지지 않아서 지금은 로그로만 남긴다. Cloudflare 대시보드의
- * Workers Logs 와 Cron Events 에서 보인다. Discord/Slack 웹훅이 정해지면
- * 이 함수 안에서 fetch 한 번 하면 되고, 호출부는 건드릴 필요가 없다.
+ * 로그에 남기고, error 면 관리자 폰으로 ntfy 푸시를 보낸다. 받는 토픽은
+ * Worker 시크릿 `NTFY_OPS_TOPIC` 이다 — 가족 알림(`NTFY_TOPIC`, Pages)과
+ * 일부러 나눴다. 배치가 깨졌다는 소식은 가족이 받을 일이 아니다.
+ * 토픽이 없으면 로그만 남긴다.
  *
- * 탐지를 지금 넣어 두는 이유: 이번 사고의 본질은 "cron 이 멈췄다"가 아니라
- * "12일 동안 아무도 몰랐다" 쪽이다. 전달은 한 줄이지만 탐지는 설계다.
+ * 탐지를 먼저 넣어 둔 이유: 2026-10 사고의 본질은 "cron 이 멈췄다"가 아니라
+ * "12일 동안 아무도 몰랐다" 쪽이다.
  */
+let opsTopic = "";
+
 async function notify(level, message, detail) {
   const line = `[${level}] ${message}${detail ? ` ${JSON.stringify(detail)}` : ""}`;
   if (level === "error") console.error(line);
   else console.log(line);
+
+  if (level !== "error" || !opsTopic) return;
+  try {
+    const response = await fetch("https://ntfy.sh", {
+      method: "POST",
+      headers: { "content-type": "application/json", "User-Agent": UA },
+      body: JSON.stringify({
+        topic: opsTopic,
+        title: "키즈노트 배치 경보",
+        message: line.slice(0, 1000),
+        priority: 4,
+        tags: ["warning"],
+        click: `https://github.com/${REPO}/actions`,
+      }),
+    });
+    if (!response.ok) console.error(`ntfy publish failed: ${response.status}`);
+  } catch (err) {
+    console.error(`ntfy publish failed: ${err}`);
+  }
 }
 
 /** workflow_dispatch 를 한 번 쏜다. 성공은 204 No Content 다. */
@@ -184,6 +206,7 @@ async function checkMyboxToken() {
 
 export default {
   async scheduled(controller, env, ctx) {
+    opsTopic = env.NTFY_OPS_TOPIC || "";
     if (controller.cron === FRESHNESS_CRON) {
       await checkFreshness();
       await checkMyboxToken();
