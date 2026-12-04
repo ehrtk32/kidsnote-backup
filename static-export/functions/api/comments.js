@@ -3,7 +3,11 @@
  *
  *   GET  /api/comments?type=post&id=123
  *   GET  /api/comments?counts=photo        사진별 댓글 수 (뱃지용)
- *   POST /api/comments   { type, id, child, body }
+ *   POST /api/comments   { type, id, child, body, author, device_id }
+ *
+ * author 는 기기에 붙인 이름(devices.name)이다. 브라우저가 이름 없이는
+ * 보내지 않지만, 여기서는 비어도 받는다 — 옛 화면이 열려 있던 탭에서
+ * 쓴 댓글이 막히면 안 된다. 빈 이름은 화면에 "익명" 으로 뜬다.
  *
  * 쓰기에 인증이 없다. 사이트를 전부 공개로 두기로 한 결정의 연장이고,
  * 의도된 것이다. 대신 길이와 개수는 막는다 — 열어 두는 것과 무제한으로
@@ -17,6 +21,8 @@ import {
   normalizeChild,
   normalizeText,
   CHILD_KEYS,
+  normalizeDeviceId,
+  normalizeDeviceName,
 } from "../_lib.js";
 
 // 사진의 target_id 는 사진 경로다. photo_likes 의 photo_id 와 같은 값이라,
@@ -78,7 +84,7 @@ export async function onRequestGet({ request, env }) {
 
   const { results } = await env.DB
     .prepare(
-      `SELECT id, body, created_at
+      `SELECT id, author, body, created_at
          FROM comments
         WHERE target_type = ? AND target_id = ?
         ORDER BY created_at ASC
@@ -104,6 +110,9 @@ export async function onRequestPost({ request, env }) {
 
   const body = normalizeText(payload.body, MAX_BODY);
   if (!body) return badRequest("body is required");
+
+  const author = normalizeDeviceName(payload.author);
+  const deviceId = normalizeDeviceId(payload.device_id);
 
   const ip = clientIp(request);
   const now = Date.now();
@@ -132,10 +141,10 @@ export async function onRequestPost({ request, env }) {
   await env.DB.batch([
     env.DB
       .prepare(
-        `INSERT INTO comments (child, target_type, target_id, author, body, created_at)
-         VALUES (?, ?, ?, '', ?, ?)`,
+        `INSERT INTO comments (child, target_type, target_id, author, body, created_at, device_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(child, type, id, body, now),
+      .bind(child, type, id, author, body, now, deviceId),
     env.DB
       .prepare(
         `INSERT INTO auth_attempts (ip, fails, blocked_until, updated_at)
@@ -148,5 +157,5 @@ export async function onRequestPost({ request, env }) {
       .bind(bucketKey, now + RATE_WINDOW_MS, now, now, now, now + RATE_WINDOW_MS, now),
   ]);
 
-  return json({ ok: true, comment: { body, created_at: now } }, 201);
+  return json({ ok: true, comment: { author, body, created_at: now } }, 201);
 }

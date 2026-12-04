@@ -38,7 +38,8 @@ README 대신 소스를 읽을 것.
 | 표 | 내용 |
 |---|---|
 | `videos` | 영상. `source` 가 `link`(공유링크·iframe) / `mybox`(API·`<video>`) 를 가른다 |
-| `comments` | 익명 댓글. 글(`post`)·영상(`video`)·사진(`photo`) 공용 |
+| `comments` | 댓글. 글(`post`)·영상(`video`)·사진(`photo`) 공용. `author`·`device_id` 로 쓴 기기를 남긴다 |
+| `devices` | 기기별 사용자. 브라우저가 만든 UUID + 스스로 적은 이름 + 방문 기록 |
 | `photo_likes` | 사진당 1행 카운터. 누른 **횟수** 를 센다 |
 | `post_edits` | 관리자가 고친 키즈노트 글. 숨김·제목·본문(NULL 이면 원본) |
 | `hidden_photos` | 관리자가 숨긴 키즈노트 사진. 키는 사진 경로 |
@@ -63,6 +64,8 @@ comments                 GET / POST (누구나) — 글·영상·사진 공용
                          ?counts=photo 로 사진별 댓글 수를 한 번에
 comments/[id]            DELETE (관리자)
 likes                    GET 집계·랭킹 / POST +1 (누구나)
+devices                  POST 방문·이름 기록 (누구나, 기기 UUID 필수)
+devices/list             POST 기기 목록 + 기기별 댓글 수 (관리자)
 edits                    GET 덧씌울 수정본 / POST 글 숨김·제목·본문 (관리자)
 edits/photo              POST 키즈노트 사진 숨김·되살리기 (관리자)
 admin/check              비번 확인만
@@ -391,6 +394,20 @@ created_at 을 쓰므로 초음파는 주차 순서를 유지한 채 함께 움�
 - 본문 HTML 은 모든 방문자에게 그려지므로 브라우저(`sanitizeEditedHtml`)와 Function
   (`unsafeHtml`) 양쪽에서 스크립트·이벤트 속성을 막는다.
 - 글째 숨긴 글의 사진에는 사진 단위 버튼이 없다. 글을 되살려야 돌아온다.
+
+**댓글에는 쓴 사람 이름이 붙는다 — 기기 단위로(2026-12-04).** 로그인이 없으니
+"누가" 는 기기가 스스로 밝힌 이름이다. 브라우저가 처음 열릴 때 `crypto.randomUUID()`
+로 기기 id 를 만들어 localStorage(`kidsnote.deviceId`)에 두고, 댓글 칸의 "이름" 을
+처음 적으면 `kidsnote.deviceName` 에 저장한다. 이름 없이는 댓글을 보내지 않는다.
+- 사이트를 열 때 탭 세션당 한 번 `POST /api/devices {visit:true}` 로 `devices` 의
+  last_seen·visits·user_agent 를 고친다. 관리자 패널 "접속 기기" 가 이 표를 보여 준다.
+- 앱 데이터를 지우거나 **다른 브라우저**로 열면 새 기기다. 카톡에서 링크를 열면 카톡
+  안 브라우저라 사파리와 저장소가 달라 이름을 또 묻는다. 정상이다.
+- 2026-12-04 전 댓글은 `author` 가 비어 있어 "익명" 으로 뜬다.
+- `comments.device_id` 는 기존 DB 에 ALTER 로 붙였다. schema.sql 의 CREATE 에는
+  들어가 있지만 ALTER 는 없다 — 새 DB 는 CREATE 로, 옛 DB 는 이미 붙어 있다.
+- 플레이라이트 등으로 프로덕션을 열면 기기 행이 하나 생긴다. 검증 뒤 지울 것
+  (`DELETE FROM devices WHERE user_agent LIKE '%HeadlessChrome%'`).
 
 **사이트 입구에 인증이 없다.** 6자리 가족 패스코드 게이트가 있었는데 2026-10-22 에
 없앴다(장식이었고 사용자가 지워 달라고 했다). URL 을 아는 사람은 누구나 본다 —

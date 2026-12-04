@@ -40,9 +40,14 @@ CREATE TABLE IF NOT EXISTS comments (
   target_id   TEXT NOT NULL,
   -- 지금은 익명으로 받는다. 나중에 이름을 받고 싶어질 때 마이그레이션 없이
   -- 쓸 수 있도록 컬럼만 비워 둔다.
+  -- 쓴 기기에 붙인 이름(devices.name). 2026-12-04 전 댓글은 비어 있다(익명).
   author      TEXT NOT NULL DEFAULT '',
   body        TEXT NOT NULL,
-  created_at  INTEGER NOT NULL
+  created_at  INTEGER NOT NULL,
+  -- 쓴 기기(devices.device_id). 2026-12-04 에 기존 DB 에는
+  --   ALTER TABLE comments ADD COLUMN device_id TEXT NOT NULL DEFAULT ''
+  -- 로 붙였다. 이 파일을 다시 돌려도 CREATE 가 건너뛰므로 ALTER 는 여기 두지 않는다.
+  device_id   TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS ix_comments_target
@@ -143,4 +148,18 @@ CREATE TABLE IF NOT EXISTS hidden_photos (
   photo_id   TEXT PRIMARY KEY,
   post_id    TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
+);
+
+-- 기기별 사용자. 로그인이 없는 사이트라 "누가" 는 기기가 스스로 밝힌 이름뿐이다.
+-- device_id 는 브라우저가 처음 열 때 만든 무작위 UUID(localStorage). 앱 데이터를
+-- 지우거나 다른 브라우저로 열면 새 기기로 잡힌다.
+--   name        댓글 칸에서 적은 이름. 바꾸면 이후 댓글부터 새 이름이 붙는다
+--   visits      사이트를 연 횟수(탭 세션당 1)
+CREATE TABLE IF NOT EXISTS devices (
+  device_id   TEXT PRIMARY KEY,
+  name        TEXT NOT NULL DEFAULT '',
+  user_agent  TEXT NOT NULL DEFAULT '',
+  first_seen  INTEGER NOT NULL,
+  last_seen   INTEGER NOT NULL,
+  visits      INTEGER NOT NULL DEFAULT 1
 );

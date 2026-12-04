@@ -291,3 +291,17 @@ export async function videoSlug(url) {
     .join("");
   return `video-${hex.slice(0, 12)}`;
 }
+
+// 기기 id 는 브라우저의 crypto.randomUUID() 다. 그 모양이 아니면 받지 않는다.
+const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const MAX_DEVICE_NAME = 20;
+
+export function normalizeDeviceId(value) {
+  const id = String(value ?? "").trim().toLowerCase();
+  return DEVICE_ID.test(id) ? id : "";
+}
+
+export function normalizeDeviceName(value) {
+  // 줄바꿈·제어 문자는 이름에 쓸 이유가 없다.
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, MAX_DEVICE_NAME);
+}

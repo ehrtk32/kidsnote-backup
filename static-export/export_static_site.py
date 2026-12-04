@@ -990,6 +990,13 @@ INDEX_HTML = """<!doctype html>
           <button class="admin-submit" type="submit">변경</button>
         </div>
       </form>
+
+      <div class="admin-form admin-form-secondary" id="adminDevices" hidden>
+        <button class="admin-toggle" id="adminDevicesToggle" type="button" aria-expanded="false">
+          접속 기기
+        </button>
+        <div class="admin-device-list" id="adminDeviceList" hidden></div>
+      </div>
       </div>
 
       <p class="admin-message" id="adminMessage" aria-live="polite"></p>
@@ -2088,11 +2095,58 @@ select {
   overflow-wrap: anywhere;
 }
 
+.comment-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.comment-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-strong);
+}
+
+.comment-name.is-anonymous {
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .comment-time {
-  display: block;
-  margin-top: 4px;
   font-size: 11px;
   color: var(--muted);
+}
+
+/* 댓글 칸 위의 이름. 한 번 적으면 이 기기에 남아 채워져 있다. */
+.comment-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.comment-author input {
+  width: 140px;
+  max-width: 60%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.comment-author input:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.comment-author + .comment-form {
+  margin-top: 6px;
 }
 
 .comment-form {
@@ -2860,6 +2914,42 @@ body.is-admin .comment .admin-delete {
 
 .admin-toggle:hover {
   color: var(--accent-strong);
+}
+
+.admin-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.admin-device {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.admin-device strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.admin-device em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--accent-strong);
+}
+
+.admin-device-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 #adminPasscodeFields {
@@ -3695,9 +3785,9 @@ APP_JS = """(() => {
     { key: "album", label: "앨범", icon: "/assets/album.svg", group: "키즈노트" },
     { key: "announcement", label: "공지", icon: "/assets/announcement.svg", group: "키즈노트" },
     { key: "video", label: "영상", icon: "/assets/video.svg", group: "업로드" },
+    { key: "uploads", label: "사진", icon: "/assets/upload.svg", group: "업로드" },
     // 초음파는 서이·살구 것이 한 탭에 모이고 안에서 하위 탭으로 고른다.
     { key: "ultrasound", label: "초음파", icon: "/assets/ultrasound.svg", group: "업로드" },
-    { key: "uploads", label: "사진", icon: "/assets/upload.svg", group: "업로드" },
     // 모아보기는 양쪽 사진을 한 화면에 모으는 자리라 어느 그룹에도 안 들어간다.
     { key: "photos", label: "모아보기", icon: "/assets/photos.svg" },
   ];
@@ -3881,6 +3971,9 @@ APP_JS = """(() => {
   const adminPasscodeInput = document.getElementById("adminPasscode");
   const adminSessionBox = document.getElementById("adminSessionBox");
   const adminExit = document.getElementById("adminExit");
+  const adminDevices = document.getElementById("adminDevices");
+  const adminDevicesToggle = document.getElementById("adminDevicesToggle");
+  const adminDeviceList = document.getElementById("adminDeviceList");
   const adminBanner = document.getElementById("adminBanner");
   const adminMessage = document.getElementById("adminMessage");
   const adminMyboxForm = document.getElementById("adminMyboxForm");
@@ -4763,6 +4856,78 @@ APP_JS = """(() => {
     );
   }
 
+  // ---- 기기별 사용자 ----
+  //
+  // 로그인이 없는 사이트라 "누가" 는 기기가 스스로 밝힌 이름이다. 브라우저가
+  // 처음 열릴 때 무작위 id 를 만들어 localStorage 에 두고, 댓글을 처음 달 때
+  // 이름을 묻는다. 둘 다 D1 의 devices 표에도 남는다 — 관리자 패널의 "접속
+  // 기기" 가 그것이다. 앱 데이터를 지우거나 다른 브라우저(카톡 안 브라우저
+  // 포함)로 열면 새 기기가 되고, 이름을 한 번 더 묻는다.
+  const DEVICE_NAME_MAX = 20;
+
+  function storageGet(key) {
+    try { return window.localStorage.getItem(key) || ""; } catch { return ""; }
+  }
+
+  function storageSet(key, value) {
+    try { window.localStorage.setItem(key, value); } catch {}
+  }
+
+  function newDeviceId() {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    const b = window.crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  function deviceId() {
+    let id = storageGet("kidsnote.deviceId");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+      id = newDeviceId();
+      storageSet("kidsnote.deviceId", id);
+    }
+    return id;
+  }
+
+  const deviceName = () => storageGet("kidsnote.deviceName");
+
+  async function registerDevice(extra) {
+    try {
+      const response = await fetch("/api/devices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ device_id: deviceId(), ...extra }),
+      });
+      if (!response.ok) return null;
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+
+  // 사이트를 열 때 한 번(탭 세션당). 이름이 있으면 같이 보내 서버 쪽 이름을
+  // 맞춘다 — 서버 행만 지워졌을 때 되살아나게.
+  async function recordVisit() {
+    let seen = false;
+    try { seen = window.sessionStorage.getItem("kidsnote.visitRecorded") === "1"; } catch {}
+    if (seen) return;
+    const name = deviceName();
+    const result = await registerDevice(name ? { visit: true, name } : { visit: true });
+    if (!result) return;
+    try { window.sessionStorage.setItem("kidsnote.visitRecorded", "1"); } catch {}
+  }
+
+  async function setDeviceName(name) {
+    storageSet("kidsnote.deviceName", name);
+    // 한 화면에 댓글 칸이 둘일 수 있다(글 + 본문 사진). 둘 다 맞춘다.
+    document.querySelectorAll(".comment-author-input").forEach((input) => {
+      input.value = name;
+    });
+    await registerDevice({ name });
+  }
+
   // ---- 댓글 ----
   //
   // 글·영상·사진이 같은 표(`comments`)와 같은 화면 조각을 쓴다. id 대신
@@ -4774,6 +4939,11 @@ APP_JS = """(() => {
       '<section class="comments">'
       + '<h3 class="comments-title">댓글</h3>'
       + '<div class="comments-list"><div class="empty">불러오는 중</div></div>'
+      // 이름은 이 기기에 저장돼서 다음 댓글부터는 채워져 있다.
+      + '<label class="comment-author"><span>이름</span>'
+      + `<input class="comment-author-input" type="text" maxlength="${DEVICE_NAME_MAX}"`
+      + ` placeholder="예: 아빠, 할머니" autocomplete="nickname" value="${escapeHtml(deviceName())}">`
+      + "</label>"
       + '<form class="comment-form">'
       + '<textarea rows="2" maxlength="1000" placeholder="한마디 남겨주세요"></textarea>'
       + '<button type="submit">등록</button>'
@@ -4802,8 +4972,11 @@ APP_JS = """(() => {
     }
     node.innerHTML = list.map((comment) => (
       '<article class="comment">'
-      + `<p class="comment-body">${escapeHtml(comment.body)}</p>`
+      + '<div class="comment-meta">'
+      + `<strong class="comment-name${comment.author ? "" : " is-anonymous"}">${escapeHtml(comment.author || "익명")}</strong>`
       + `<time class="comment-time">${escapeHtml(formatCommentTime(comment.created_at))}</time>`
+      + "</div>"
+      + `<p class="comment-body">${escapeHtml(comment.body)}</p>`
       + `<button class="admin-delete" type="button" data-delete-comment="${escapeHtml(String(comment.id))}"`
       + ' aria-label="댓글 삭제">🗑</button>'
       + "</article>"
@@ -4837,6 +5010,7 @@ APP_JS = """(() => {
     const root = scope || document;
     const form = root.querySelector(".comment-form");
     const input = root.querySelector(".comment-form textarea");
+    const authorInput = root.querySelector(".comment-author-input");
     const message = root.querySelector(".comment-message");
     if (!form) return;
 
@@ -4844,13 +5018,22 @@ APP_JS = """(() => {
       event.preventDefault();
       const body = input.value.trim();
       if (!body) return;
+      const author = (authorInput?.value || "").replace(/\\s+/g, " ").trim().slice(0, DEVICE_NAME_MAX);
+      if (!author) {
+        message.textContent = "이름을 적어주세요. 이 기기에 저장돼서 다음부터는 안 물어요.";
+        authorInput?.focus();
+        return;
+      }
+      if (author !== deviceName()) await setDeviceName(author);
       message.textContent = "";
       form.querySelector("button").disabled = true;
       try {
         const response = await fetch("/api/comments", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ type, id: String(id), child: currentChildKey(), body }),
+          body: JSON.stringify({
+            type, id: String(id), child: currentChildKey(), body, author, device_id: deviceId(),
+          }),
         });
         const ctype = response.headers.get("content-type") || "";
         if (!ctype.includes("application/json")) throw new Error("no api");
@@ -5658,7 +5841,7 @@ APP_JS = """(() => {
       : "";
     lightboxCommentPeek.innerHTML = shown.length
       ? shown.map((comment) => (
-        `<span class="peek-line">${escapeHtml(comment.body)}</span>`
+        `<span class="peek-line">${comment.author ? `<b>${escapeHtml(comment.author)}</b> ` : ""}${escapeHtml(comment.body)}</span>`
       )).join("") + more
       // 본문이 아직 안 왔을 때. 수는 이미 알고 있으니 그것만 먼저 건다.
       : `<span class="peek-more">댓글 ${count}개 보기</span>`;
@@ -5842,6 +6025,7 @@ APP_JS = """(() => {
       adminSessionBox.hidden = true;
       adminMyboxForm.hidden = true;
       adminPasscodeForm.hidden = true;
+      adminDevices.hidden = true;
       adminPasscodeInput.value = "";
       adminPasscodeInput.focus();
     }
@@ -5859,11 +6043,58 @@ APP_JS = """(() => {
     adminSessionBox.hidden = false;
     adminMyboxForm.hidden = false;
     adminPasscodeForm.hidden = false;
+    adminDevices.hidden = false;
     myboxChild.innerHTML = children.map((child) => (
       `<option value="${escapeHtml(child.key)}"${child.key === currentChildKey() ? " selected" : ""}>`
       + `${escapeHtml(child.name)}</option>`
     )).join("");
   }
+
+  // 기기 이름 옆에 붙이는 한 줄. 정확한 판별이 아니라 "누구 폰인지" 짐작할
+  // 실마리다. 카톡·네이버 앱 안 브라우저는 따로 잡힌다 — 같은 폰이라도
+  // 저장소가 달라 다른 기기로 센다.
+  function describeUserAgent(ua) {
+    const text = String(ua || "");
+    const device = /iPad/.test(text) ? "iPad"
+      : /iPhone/.test(text) ? "iPhone"
+        : /Android/.test(text) ? "Android"
+          : /Macintosh/.test(text) ? "Mac"
+            : /Windows/.test(text) ? "Windows" : "기타";
+    const app = /KAKAOTALK/i.test(text) ? "카카오톡"
+      : /NAVER\\(inapp/i.test(text) ? "네이버 앱"
+        : /SamsungBrowser/.test(text) ? "삼성 인터넷"
+          : /Edg\\//.test(text) ? "Edge"
+            : /CriOS|Chrome\//.test(text) ? "Chrome"
+              : /Safari\//.test(text) ? "Safari" : "";
+    return app ? `${device} · ${app}` : device;
+  }
+
+  async function loadDeviceList() {
+    adminDeviceList.innerHTML = '<p class="admin-device-empty">불러오는 중</p>';
+    const result = await adminRequest("/api/devices/list", "POST", {});
+    if (!result) {
+      adminDeviceList.innerHTML = "";
+      return;
+    }
+    const mine = deviceId();
+    const rows = result.devices || [];
+    adminDeviceList.innerHTML = rows.length
+      ? rows.map((row) => (
+        '<div class="admin-device">'
+        + `<strong>${escapeHtml(row.name || "이름 없음")}${row.device_id === mine ? " <em>(이 기기)</em>" : ""}</strong>`
+        + `<span>${escapeHtml(describeUserAgent(row.user_agent))}</span>`
+        + `<span>마지막 ${escapeHtml(formatCommentTime(row.last_seen))} · 방문 ${row.visits}회 · 댓글 ${row.comments}개</span>`
+        + "</div>"
+      )).join("")
+      : '<p class="admin-device-empty">아직 기록된 기기가 없습니다.</p>';
+  }
+
+  adminDevicesToggle.addEventListener("click", () => {
+    const open = adminDeviceList.hidden;
+    adminDeviceList.hidden = !open;
+    adminDevicesToggle.setAttribute("aria-expanded", String(open));
+    if (open) loadDeviceList();
+  });
 
   /** 관리자 API 호출 공통. 통과하면 payload, 아니면 null 을 주고 메시지를 띄운다. */
   async function adminRequest(url, method, body) {
@@ -5898,6 +6129,7 @@ APP_JS = """(() => {
       adminSessionBox.hidden = true;
       adminMyboxForm.hidden = true;
       adminPasscodeForm.hidden = true;
+      adminDevices.hidden = true;
       adminPasscodeInput.value = "";
       adminPasscodeInput.focus();
       setAdminMessage("비밀번호가 맞지 않습니다.", true);
@@ -6797,6 +7029,7 @@ APP_JS = """(() => {
 
   async function loadApp() {
     renderAdminState();
+    recordVisit();
     const params = new URLSearchParams(window.location.search);
     renderProfile();
     renderDocumentTitle();
