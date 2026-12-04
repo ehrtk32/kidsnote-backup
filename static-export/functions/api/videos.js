@@ -72,6 +72,9 @@ export async function onRequestGet({ request, env }) {
       // 프런트가 쓰는 표시 형식은 글과 같은 'YYYY.MM.DD' 다.
       date: row.video_date ? row.video_date.replaceAll("-", ".") : "",
       sort_key: row.video_date,
+      // 초음파 주차(N*100+M). 0 이면 초음파가 아니다 — 프런트가 이걸로
+      // 영상 탭과 초음파 탭을 가른다.
+      seq: row.seq || 0,
       summary: row.summary,
       // 등록 시각(epoch ms). 초음파처럼 video_date 가 빈 영상은 이게 유일한
       // 시간 정보라, 프런트의 "새 영상" 표시가 이걸 쓴다.

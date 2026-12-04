@@ -849,7 +849,6 @@ INDEX_HTML = """<!doctype html>
           <h1 id="profileName"></h1>
           <p class="profile-meta" id="profileMeta"></p>
         </div>
-        <div class="child-switch" id="childSwitch" role="group" aria-label="자녀 전환"></div>
       </section>
       <nav class="tabs" id="tabs" aria-label="키즈노트 메뉴"></nav>
       <footer class="sidebar-footer">
@@ -1148,6 +1147,54 @@ select {
 
 .child-chip:hover {
   color: var(--ink);
+}
+
+/* 초음파 하위 탭. 목록 맨 위, 업로드 줄이 있던 자리다. */
+.ultra-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ultra-bar .child-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  font-size: 14px;
+}
+
+.ultra-chip-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ultra-term {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ultra-term img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.ultra-term strong {
+  color: var(--accent-strong);
+}
+
+.tab[data-type="ultrasound"] .tab-icon,
+.tab[href*="type=ultrasound"] .tab-icon {
+  background: #e3f3f1;
 }
 
 .child-chip[aria-pressed="true"] {
@@ -3648,6 +3695,8 @@ APP_JS = """(() => {
     { key: "album", label: "앨범", icon: "/assets/album.svg", group: "키즈노트" },
     { key: "announcement", label: "공지", icon: "/assets/announcement.svg", group: "키즈노트" },
     { key: "video", label: "영상", icon: "/assets/video.svg", group: "업로드" },
+    // 초음파는 서이·살구 것이 한 탭에 모이고 안에서 하위 탭으로 고른다.
+    { key: "ultrasound", label: "초음파", icon: "/assets/ultrasound.svg", group: "업로드" },
     { key: "uploads", label: "사진", icon: "/assets/upload.svg", group: "업로드" },
     // 모아보기는 양쪽 사진을 한 화면에 모으는 자리라 어느 그룹에도 안 들어간다.
     { key: "photos", label: "모아보기", icon: "/assets/photos.svg" },
@@ -3656,6 +3705,12 @@ APP_JS = """(() => {
   // filter. The tab reuses the list panel but takes its items from a
   // separate manifest, so every list path branches on this.
   const VIDEO_TYPE = "video";
+  // 초음파. 영상 표(videos)를 같이 쓰고 seq 로 가른다 — 폴더 동기화가
+  // 파일명 "N주차_M일" 에서 seq(N*100+M)를 뽑고, 폰에서 올린 영상은 0 이다.
+  // 그래서 seq 가 있으면 초음파다. 표에 따로 적은 칸은 없다(2026-12-04).
+  const ULTRA_TYPE = "ultrasound";
+  const isVideoTab = (type) => type === VIDEO_TYPE || type === ULTRA_TYPE;
+  const isUltrasound = (video) => Number(video.seq) > 0;
   // 사진 모아보기. 글 목록이 아니라 사진 단위라 목록 경로가 또 갈린다.
   const PHOTOS_TYPE = "photos";
   const UPLOADS_TYPE = "uploads";
@@ -3727,7 +3782,10 @@ APP_JS = """(() => {
   }
 
   const state = {
-    activeChild: window.localStorage.getItem("kidsnote.activeChild") || DEFAULT_CHILD,
+    // 화면 전체는 서이 것이다. 서이/살구 전환은 2026-12-04 에 없앴고, 살구는
+    // 초음파 탭의 하위 탭에만 있다(ultraChild).
+    activeChild: DEFAULT_CHILD,
+    ultraChild: window.localStorage.getItem("kidsnote.ultraChild") || "second",
     activeType: window.localStorage.getItem("kidsnote.activeType") || "home",
     activeMonth: window.localStorage.getItem("kidsnote.activeMonth") || "",
     query: "",
@@ -3813,7 +3871,6 @@ APP_JS = """(() => {
   const profileImage = document.getElementById("profileImage");
   const profileName = document.getElementById("profileName");
   const profileMeta = document.getElementById("profileMeta");
-  const childSwitch = document.getElementById("childSwitch");
   const adminHotspots = [
     document.getElementById("adminHotspotDesktop"),
     document.getElementById("adminHotspotMobile"),
@@ -3930,6 +3987,12 @@ APP_JS = """(() => {
 
   const activeChild = () =>
     children.find((child) => child.key === state.activeChild) || children[0];
+  const ultraChild = () =>
+    children.find((child) => child.key === state.ultraChild) || children[0];
+  // 댓글·좋아요·폴더 동기화에 적을 자녀. 초음파 탭에서는 고른 하위 탭이다.
+  const currentChildKey = () => (
+    state.activeType === ULTRA_TYPE ? ultraChild().key : state.activeChild
+  );
 
   // 보는 사람의 시계가 어디에 있든 서울 날짜로 센다. 시각은 버리고 날짜만
   // 남겨 UTC 자정으로 돌려주므로, 빼면 바로 일수가 된다.
@@ -4028,26 +4091,6 @@ APP_JS = """(() => {
     }
   }
 
-  function renderChildSwitch() {
-    childSwitch.innerHTML = children.map((child) => (
-      `<button class="child-chip" type="button" data-child="${escapeHtml(child.key)}"`
-      + ` aria-pressed="${child.key === state.activeChild ? "true" : "false"}">`
-      + `${escapeHtml(child.name)}</button>`
-    )).join("");
-  }
-
-  function setActiveChild(key) {
-    if (!children.some((child) => child.key === key) || key === state.activeChild) return;
-    state.activeChild = key;
-    window.localStorage.setItem("kidsnote.activeChild", key);
-    renderProfile();
-    renderChildSwitch();
-    renderDocumentTitle();
-    recomputeCounts();
-    renderMonthOptions();
-    refreshView();
-  }
-
   function renderDocumentTitle() {
     document.title = `${activeChild().name}의 키즈노트`;
   }
@@ -4065,7 +4108,8 @@ APP_JS = """(() => {
     return state.recentDateKeys.has(koreaDateKey(new Date(video.created_at)));
   }
 
-  const newVideos = () => childVideos().filter(isNewVideo);
+  // 홈에는 초음파도 같이 뜬다 — 새로 들어온 초음파도 새 소식이다.
+  const newVideos = () => [...childVideos(), ...ultrasoundVideos()].filter(isNewVideo);
 
   // 홈에 들어갈 것들.
   //
@@ -4151,7 +4195,9 @@ APP_JS = """(() => {
       pageTitle.textContent = "홈";
       return;
     }
-    pageEyebrow.textContent = `${activeChild().name}의 기록 모아보기`;
+    pageEyebrow.textContent = state.activeType === ULTRA_TYPE
+      ? `${ultraChild().name}의 주차별 영상`
+      : `${activeChild().name}의 기록 모아보기`;
     pageTitle.textContent = activeLabel();
   }
 
@@ -4192,6 +4238,8 @@ APP_JS = """(() => {
         ? homeItems().length
         : tab.key === VIDEO_TYPE
           ? childVideos().length
+          : tab.key === ULTRA_TYPE
+            ? ultrasoundVideos().length
           : tab.key === UPLOADS_TYPE
             ? childUploads().length
             : tab.key === PHOTOS_TYPE
@@ -4201,7 +4249,9 @@ APP_JS = """(() => {
       const newCount = tab.key === "home"
         ? 0
         : tab.key === VIDEO_TYPE
-          ? newVideos().length
+          ? childVideos().filter(isNewVideo).length
+          : tab.key === ULTRA_TYPE
+            ? ultrasoundVideos().filter(isNewVideo).length
           : tab.key === UPLOADS_TYPE
             ? newUploads().length
             : tab.key === PHOTOS_TYPE
@@ -4225,9 +4275,24 @@ APP_JS = """(() => {
     }).join("");
   }
 
+  // 영상 탭. 초음파는 빼고 지금 자녀(서이) 것만.
   function childVideos() {
-    return state.videos.filter((video) => (video.child || DEFAULT_CHILD) === state.activeChild);
+    return state.videos.filter((video) => (
+      !isUltrasound(video) && (video.child || DEFAULT_CHILD) === state.activeChild
+    ));
   }
+
+  // 초음파. child 를 주면 그 자녀 것만, 안 주면 둘 다(탭 숫자·홈).
+  function ultrasoundVideos(child) {
+    return state.videos.filter((video) => (
+      isUltrasound(video) && (!child || (video.child || DEFAULT_CHILD) === child)
+    ));
+  }
+
+  // 지금 탭의 영상 목록. 이전·다음도 이것을 따른다.
+  const tabVideos = () => (
+    state.activeType === ULTRA_TYPE ? ultrasoundVideos(ultraChild().key) : childVideos()
+  );
 
   function childUploads() {
     return state.uploads.filter((item) => (item.child || DEFAULT_CHILD) === state.activeChild);
@@ -4239,7 +4304,7 @@ APP_JS = """(() => {
 
   function filteredVideos() {
     const query = normalize(state.query).trim();
-    return childVideos().filter((video) => {
+    return tabVideos().filter((video) => {
       if (state.activeMonth && monthKey(video) !== state.activeMonth) return false;
       if (!query) return true;
       return normalize([video.title, videoDateOf(video), video.summary].join(" ")).includes(query);
@@ -4258,7 +4323,7 @@ APP_JS = """(() => {
 
   function applyFilters() {
     const query = normalize(state.query).trim();
-    if (state.activeType === VIDEO_TYPE || state.activeType === PHOTOS_TYPE
+    if (isVideoTab(state.activeType) || state.activeType === PHOTOS_TYPE
         || state.activeType === UPLOADS_TYPE) {
       state.posts = [];
       return;
@@ -4440,7 +4505,7 @@ APP_JS = """(() => {
 
   function renderListTools() {
     // 영상 탭에서만 쓴다. 다른 탭에서는 비워야 제목 줄이 원래대로 돌아온다.
-    if (state.activeType !== VIDEO_TYPE || state.selectedId !== null) {
+    if (!isVideoTab(state.activeType) || state.selectedId !== null) {
       listTools.innerHTML = "";
       return;
     }
@@ -4467,8 +4532,36 @@ APP_JS = """(() => {
     );
   }
 
+  // 초음파 하위 탭. 자녀 칩은 예전 프로필의 서이/살구 전환과 같은 모양이다.
+  // 아직 태어나지 않은 자녀는 주수와 예정일을 같이 보여 준다 — 프로필에서
+  // 살구를 없애면서 그 줄이 갈 곳이 여기다.
+  function ultraBarHtml() {
+    const current = ultraChild();
+    const chips = children.map((child) => (
+      `<button class="child-chip" type="button" data-ultra-child="${escapeHtml(child.key)}"`
+      + ` aria-pressed="${child.key === current.key ? "true" : "false"}">`
+      + `${escapeHtml(child.name)}<span class="ultra-chip-count">${ultrasoundVideos(child.key).length}</span></button>`
+    )).join("");
+    const term = !current.birth && current.lmp ? gestation(current.lmp) : null;
+    const meta = term
+      ? '<p class="ultra-term">'
+        + `<img src="${fetalImage(term.weeks)}" alt="" aria-hidden="true">`
+        + `<span>지금 <strong>${term.weeks}주 ${term.days}일</strong>`
+        + ` · ${escapeHtml(dueDate(current.lmp).replaceAll("-", "."))} 예정</span></p>`
+      : "";
+    return (
+      '<div class="ultra-bar">'
+      + `<div class="child-switch" role="group" aria-label="초음파 자녀">${chips}</div>`
+      + meta + "</div>"
+    );
+  }
+
   function renderVideoList() {
     const videos = filteredVideos();
+    const ultra = state.activeType === ULTRA_TYPE;
+    // 초음파는 폰에서 올리지 않는다(올리면 seq 가 없어 영상 탭으로 간다).
+    // MYBOX 폴더 동기화로만 들어온다.
+    const head = ultra ? ultraBarHtml() : uploadBarHtml("video/*", "영상 업로드");
     const filters = [state.activeMonth, state.query.trim()].filter(Boolean).length;
     listTitle.textContent = activeListLabel();
     listCount.textContent = filters ? `${videos.length}개 필터됨` : `${videos.length}개`;
@@ -4477,15 +4570,16 @@ APP_JS = """(() => {
     if (!videos.length) {
       // 지금 자녀 기준으로 판단해야 한다. 전체 영상 수로 보면 살구처럼
       // 영상이 하나도 없는 자녀에게 "필터 결과 없음"이라고 말하게 된다.
-      entryList.innerHTML = uploadBarHtml("video/*", "영상 업로드") + (childVideos().length
+      entryList.innerHTML = head + (tabVideos().length
         ? '<div class="empty">조건에 맞는 영상이 없습니다.</div>'
         : state.videosLoaded
-          ? `<div class="empty">${escapeHtml(activeChild().name)} 영상이 아직 없습니다.</div>`
+          ? `<div class="empty">${escapeHtml(ultra ? ultraChild().name : activeChild().name)}`
+            + ` ${ultra ? "초음파" : "영상"}이 아직 없습니다.</div>`
           : '<div class="error">영상 목록을 불러오지 못했습니다.</div>');
       return;
     }
 
-    entryList.innerHTML = uploadBarHtml("video/*", "영상 업로드")
+    entryList.innerHTML = head
       + (state.videoView === "grid"
         ? `<div class="photo-grid video-grid">${videos.map(videoCell).join("")}</div>`
         : videos.map(videoRow).join(""));
@@ -4494,7 +4588,7 @@ APP_JS = """(() => {
 
   function renderList() {
     renderListTools();
-    if (state.activeType === VIDEO_TYPE) {
+    if (isVideoTab(state.activeType)) {
       renderVideoList();
       return;
     }
@@ -4756,7 +4850,7 @@ APP_JS = """(() => {
         const response = await fetch("/api/comments", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ type, id: String(id), child: state.activeChild, body }),
+          body: JSON.stringify({ type, id: String(id), child: currentChildKey(), body }),
         });
         const ctype = response.headers.get("content-type") || "";
         if (!ctype.includes("application/json")) throw new Error("no api");
@@ -4796,7 +4890,7 @@ APP_JS = """(() => {
         body: JSON.stringify({
           photo_id: photoSrc,
           post_id: button.dataset.postId || "",
-          child: state.activeChild,
+          child: currentChildKey(),
         }),
       });
       const ctype = response.headers.get("content-type") || "";
@@ -5766,7 +5860,7 @@ APP_JS = """(() => {
     adminMyboxForm.hidden = false;
     adminPasscodeForm.hidden = false;
     myboxChild.innerHTML = children.map((child) => (
-      `<option value="${escapeHtml(child.key)}"${child.key === state.activeChild ? " selected" : ""}>`
+      `<option value="${escapeHtml(child.key)}"${child.key === currentChildKey() ? " selected" : ""}>`
       + `${escapeHtml(child.name)}</option>`
     )).join("");
   }
@@ -5905,13 +5999,13 @@ APP_JS = """(() => {
     );
 
     await loadVideos();
-    if (myboxChild.value !== state.activeChild) {
-      setActiveChild(myboxChild.value);
-    } else {
-      recomputeCounts();
-      renderMonthOptions();
-      refreshView();
+    // 초음파 폴더였으면 그 자녀의 초음파 하위 탭으로 옮겨 결과를 바로 보여 준다.
+    if (ultrasoundVideos(myboxChild.value).length && state.activeType === ULTRA_TYPE) {
+      state.ultraChild = myboxChild.value;
     }
+    recomputeCounts();
+    renderMonthOptions();
+    refreshView();
   }
 
   async function handlePasscodeChange(event) {
@@ -6704,18 +6798,19 @@ APP_JS = """(() => {
   async function loadApp() {
     renderAdminState();
     const params = new URLSearchParams(window.location.search);
-    const requestedChild = params.get("child");
-    if (children.some((child) => child.key === requestedChild)) {
-      state.activeChild = requestedChild;
-      window.localStorage.setItem("kidsnote.activeChild", state.activeChild);
-    }
     renderProfile();
-    renderChildSwitch();
     renderDocumentTitle();
     const requestedType = params.get("type");
     if (tabs.some((tab) => tab.key === requestedType)) {
       state.activeType = requestedType;
       window.localStorage.setItem("kidsnote.activeType", state.activeType);
+    }
+    // 살구 페이지(?child=second)는 없어졌다. 예전 링크는 살구 초음파로 보낸다.
+    const requestedChild = params.get("child");
+    if (requestedChild && requestedChild !== DEFAULT_CHILD
+        && children.some((child) => child.key === requestedChild)) {
+      state.activeType = ULTRA_TYPE;
+      state.ultraChild = requestedChild;
     }
     renderRouteState();
     renderTabs();
@@ -6736,15 +6831,6 @@ APP_JS = """(() => {
       if (state.selectedId !== null) {
         const selectedPost = state.allPosts.find((post) => post.id === state.selectedId);
         if (!selectedPost) throw new Error("post not found");
-        // 딥링크로 들어온 글이 지금 보고 있는 자녀의 것이 아닐 수 있다.
-        // 글 쪽으로 맞춰야 사이드바와 본문이 따로 놀지 않는다.
-        if (postChild(selectedPost) !== state.activeChild) {
-          state.activeChild = postChild(selectedPost);
-          window.localStorage.setItem("kidsnote.activeChild", state.activeChild);
-          renderProfile();
-          renderChildSwitch();
-          renderDocumentTitle();
-        }
         recomputeCounts();
         state.activeType = selectedPost.type;
         state.detailPosts = childPosts().filter((post) => post.type === selectedPost.type);
@@ -6763,7 +6849,15 @@ APP_JS = """(() => {
         // 주소를 직접 열었거나 공유받은 링크로 들어온 경우. 목록을 먼저
         // 채워야 "3 / 18" 과 이전·다음이 맞는다.
         const deepVideo = videoIdFromPath(window.location.pathname);
-        if (deepVideo) openVideoModal(deepVideo);
+        if (deepVideo) {
+          // 초음파 주소면 초음파 탭으로 옮긴다 — 이전·다음이 그 목록을 따른다.
+          const target = state.videos.find((video) => video.id === deepVideo);
+          if (target && isUltrasound(target)) {
+            state.activeType = ULTRA_TYPE;
+            state.ultraChild = target.child || DEFAULT_CHILD;
+          }
+          openVideoModal(deepVideo);
+        }
         const deepPhoto = photoIdFromPath(window.location.pathname);
         // 닫았을 때 사진이 있는 화면이 나오도록 탭도 같이 옮긴다.
         if (deepPhoto && state.activeType !== "photos" && state.activeType !== "uploads") {
@@ -6792,12 +6886,17 @@ APP_JS = """(() => {
     refreshView();
   });
 
-  childSwitch.addEventListener("click", (event) => {
-    const chip = event.target.closest("button[data-child]");
-    if (chip) setActiveChild(chip.dataset.child);
-  });
 
   entryList.addEventListener("click", async (event) => {
+    const ultraChip = event.target.closest("[data-ultra-child]");
+    if (ultraChip) {
+      state.ultraChild = ultraChip.dataset.ultraChild;
+      try { window.localStorage.setItem("kidsnote.ultraChild", state.ultraChild); } catch {}
+      renderPageHeader();
+      refreshView();
+      return;
+    }
+
     const hidePhoto = event.target.closest("[data-hide-photo]");
     if (hidePhoto) {
       event.preventDefault();
