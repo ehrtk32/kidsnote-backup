@@ -40,6 +40,8 @@ README 대신 소스를 읽을 것.
 | `videos` | 영상. `source` 가 `link`(공유링크·iframe) / `mybox`(API·`<video>`) 를 가른다 |
 | `comments` | 익명 댓글. 글(`post`)·영상(`video`)·사진(`photo`) 공용 |
 | `photo_likes` | 사진당 1행 카운터. 누른 **횟수** 를 센다 |
+| `post_edits` | 관리자가 고친 키즈노트 글. 숨김·제목·본문(NULL 이면 원본) |
+| `hidden_photos` | 관리자가 숨긴 키즈노트 사진. 키는 사진 경로 |
 | `auth_attempts` | IP 별 잠금·도배 카운터. 비번·댓글·좋아요가 같이 쓴다 |
 | `settings` | 관리자 비번 해시 등 런타임 설정 |
 
@@ -61,6 +63,8 @@ comments                 GET / POST (누구나) — 글·영상·사진 공용
                          ?counts=photo 로 사진별 댓글 수를 한 번에
 comments/[id]            DELETE (관리자)
 likes                    GET 집계·랭킹 / POST +1 (누구나)
+edits                    GET 덧씌울 수정본 / POST 글 숨김·제목·본문 (관리자)
+edits/photo              POST 키즈노트 사진 숨김·되살리기 (관리자)
 admin/check              비번 확인만
 admin/passcode           비번 변경
 mybox/status             토큰 상태 (인증 없음 — Worker 가 점검)
@@ -365,6 +369,19 @@ created_at 을 쓰므로 초음파는 주차 순서를 유지한 채 함께 움�
 수 있어서다 — 글 상세를 보다가 본문 사진을 크게 열면 글 댓글과 사진 댓글이
 함께 있다. `loadComments(type, id, scope)` 의 세 번째 인자가 그 영역이고,
 빼먹으면 둘 중 먼저 나온 것(글 쪽)에 사진 댓글이 그려진다.
+
+**관리자는 키즈노트 글·사진을 고칠 수 있다 — Notion 이 아니라 D1 에서.**
+글 상세의 "제목 수정 / 본문 수정 / 숨기기 / 원래대로", 모아보기 타일의 🗑, 라이트박스
+좌상단 "숨기기" 가 `post_edits`·`hidden_photos` 에 쓴다. 화면은 posts.json 을 받은 뒤
+`/api/edits` 를 덧씌운다. Notion 을 고치면 cron 이 덮지만 여기 둔 건 남는다.
+- 숨김은 **정리용**이다(2026-12-04 사용자가 정한 범위). 목록·모아보기·이전/다음에서
+  빠질 뿐 `/data/posts/{id}.json` 과 R2 파일은 주소를 알면 열린다. 관리자에게는
+  흐리게 보여서 되살릴 수 있다.
+- 본문 수정은 원본 HTML 을 통째로 `content` 에 저장한다. 그 뒤로 Notion 에서 본문이
+  바뀌어도 화면에는 고친 본문이 나온다 — "원래대로" 를 눌러야 원본을 다시 따른다.
+- 본문 HTML 은 모든 방문자에게 그려지므로 브라우저(`sanitizeEditedHtml`)와 Function
+  (`unsafeHtml`) 양쪽에서 스크립트·이벤트 속성을 막는다.
+- 글째 숨긴 글의 사진에는 사진 단위 버튼이 없다. 글을 되살려야 돌아온다.
 
 **사이트 입구에 인증이 없다.** 6자리 가족 패스코드 게이트가 있었는데 2026-10-22 에
 없앴다(장식이었고 사용자가 지워 달라고 했다). URL 을 아는 사람은 누구나 본다 —

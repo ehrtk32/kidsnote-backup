@@ -122,3 +122,25 @@ CREATE TABLE IF NOT EXISTS uploads (
 
 CREATE INDEX IF NOT EXISTS uploads_child_created
   ON uploads (child, created_at DESC);
+
+-- 관리자가 고친 키즈노트 글. Notion 원본은 건드리지 않고 화면에서 덧씌운다.
+-- export 는 매일 Notion 에서 dist 를 다시 만드므로, 사람이 고친 것은 여기
+-- 있어야 살아남는다. 행을 지우면 원래대로 돌아간다.
+--   hidden   1 이면 목록·상세·모아보기에서 빠진다(관리자에게는 흐리게 보인다)
+--   title    NULL 이면 원래 제목
+--   content  NULL 이면 원래 본문(HTML). 관리자 편집기에서 저장한 그대로
+CREATE TABLE IF NOT EXISTS post_edits (
+  post_id    TEXT PRIMARY KEY,
+  hidden     INTEGER NOT NULL DEFAULT 0,
+  title      TEXT,
+  content    TEXT,
+  updated_at INTEGER NOT NULL
+);
+
+-- 숨긴 키즈노트 사진. photo_id 는 사진 경로(/wp-content/uploads/...)로
+-- photo_likes·comments(photo) 와 같은 이름이다. R2 파일은 지우지 않는다.
+CREATE TABLE IF NOT EXISTS hidden_photos (
+  photo_id   TEXT PRIMARY KEY,
+  post_id    TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);

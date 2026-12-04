@@ -906,6 +906,7 @@ INDEX_HTML = """<!doctype html>
       <button class="lightbox-download" type="button" aria-label="사진 다운로드"><img src="/assets/download.svg" alt=""></button>
       <button class="lightbox-close" type="button" aria-label="닫기">&times;</button>
     </div>
+    <button class="lightbox-hide-photo" id="lightboxHidePhoto" type="button" hidden>숨기기</button>
     <div class="lightbox-toolbar" aria-label="사진 확대 컨트롤">
       <button class="lightbox-zoom-out" type="button" aria-label="축소">−</button>
       <button class="lightbox-zoom-reset" id="lightboxZoomValue" type="button" aria-label="확대 초기화">100%</button>
@@ -2433,6 +2434,111 @@ body.is-admin .admin-delete:hover {
   background: var(--surface-soft);
 }
 
+/* ---- 관리자 수정본 ----
+   숨긴 글·사진은 방문자에게서 빠지고 관리자에게는 흐리게 남는다. */
+.hidden-pill,
+.edited-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 760;
+  line-height: 1;
+}
+
+.hidden-pill {
+  background: #5d6460;
+  color: #fff;
+}
+
+.edited-pill {
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.entry.is-hidden-post {
+  opacity: .5;
+}
+
+.photo-cell.is-hidden-photo img,
+.detail-content figure.is-hidden-photo img,
+.gallery-item.is-hidden-photo {
+  opacity: .3;
+  filter: grayscale(1);
+}
+
+.post-admin-bar,
+.post-edit-actions {
+  display: none;
+}
+
+body.is-admin .post-admin-bar:not([hidden]),
+body.is-admin .post-edit-actions:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 18px;
+}
+
+.post-admin-bar button,
+.post-edit-actions button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.post-edit-actions span {
+  flex: 1 1 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.post-edit-actions .is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.detail-content.is-editing {
+  outline: 2px dashed var(--accent);
+  outline-offset: 6px;
+  border-radius: 6px;
+  min-height: 120px;
+}
+
+/* 우상단은 다운로드·닫기, 가운데는 확대 컨트롤이 쓴다. 390px 폰에서 그
+   사이가 13px 이라 여기 더 넣으면 겹친다 — 비어 있는 좌상단에 둔다. */
+.lightbox-hide-photo {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  height: 42px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(16, 18, 17, .62);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lightbox.is-hidden-photo .lightbox-image-wrap img {
+  opacity: .45;
+  filter: grayscale(1);
+}
+
 /* 격자 칸 안에서는 흐름에 끼면 안 된다 — 사진 아래로 밀려나 칸이 늘어진다.
    좋아요가 오른쪽 아래를 쓰므로 오른쪽 위에 둔다. */
 body.is-admin .photo-cell .admin-delete {
@@ -3634,6 +3740,10 @@ APP_JS = """(() => {
     uploads: [],
     uploadsLoaded: false,
     photoLikes: {},   // photo_id → 누른 횟수
+    // 관리자가 고친 키즈노트 글·사진(/api/edits). posts.json 위에 덧씌운다.
+    edits: { posts: {}, hiddenPhotos: new Set() },
+    detailPost: null,
+    editsDirty: false,
     photoComments: {},  // 사진 경로 → 댓글 수 (뱃지용)
     photoCommentPeek: {},  // 사진 경로 → 받아 둔 댓글 목록 (미리보기용)
     lightboxCommentsOpen: false,
@@ -3695,6 +3805,7 @@ APP_JS = """(() => {
   const lightboxZoomOut = document.querySelector(".lightbox-zoom-out");
   const lightboxZoomIn = document.querySelector(".lightbox-zoom-in");
   const lightboxDownload = document.querySelector(".lightbox-download");
+  const lightboxHidePhoto = document.getElementById("lightboxHidePhoto");
   const lightboxPrev = document.querySelector(".lightbox-prev");
   const lightboxNext = document.querySelector(".lightbox-next");
   const brandName = document.getElementById("brandName");
@@ -3758,6 +3869,44 @@ APP_JS = """(() => {
 
   function displayTitle(value) {
     return String(value || "").replace(/^_\\d+\\s*/, "").trim();
+  }
+
+  // ---- 관리자 수정본 ----
+  //
+  // 키즈노트 글은 Notion → export 가 매일 다시 만든다. 사람이 고친 것을 거기
+  // 두면 다음 cron 이 지우므로, 수정본은 D1(/api/edits)에 두고 화면에서
+  // 덧씌운다. Notion 원본은 그대로라 "원래대로"가 언제나 가능하다.
+  // 숨긴 글·사진은 방문자에게서 빠지고, 관리자에게는 흐리게 남는다 —
+  // 되살릴 자리가 있어야 하기 때문이다.
+  const postEdit = (id) => state.edits.posts[String(id)] || null;
+  const isHiddenPost = (post) => Boolean(postEdit(post.id)?.hidden);
+  const isHiddenPhoto = (src) => state.edits.hiddenPhotos.has(src);
+  const isKidsnotePhoto = (src) => String(src || "").startsWith("/wp-content/uploads/");
+  const postTitle = (post) => displayTitle(postEdit(post.id)?.title || post.title);
+
+  // 본문을 고쳤으면 목록의 요약도 고친 본문에서 다시 뽑는다. 원래 요약을
+  // 두면 지운 문장이 목록에 그대로 남는다. <template> 은 이미지를 받지 않는다.
+  function postSummary(post) {
+    const content = postEdit(post.id)?.content;
+    if (!content) return post.summary;
+    const box = document.createElement("template");
+    box.innerHTML = content;
+    const text = (box.content.textContent || "").replace(/\\s+/g, " ").trim();
+    return text.length > 160 ? `${text.slice(0, 160)}...` : text;
+  }
+
+  async function loadEdits() {
+    try {
+      const response = await fetch("/api/edits", { headers: { accept: "application/json" } });
+      if (!response.ok) return;
+      const data = await response.json();
+      state.edits = {
+        posts: data.posts || {},
+        hiddenPhotos: new Set(data.hidden_photos || []),
+      };
+    } catch {
+      // API 가 없으면(로컬 정적 미리보기) 원본 그대로 보인다.
+    }
   }
 
   function koreaDateKey(date) {
@@ -4102,7 +4251,9 @@ APP_JS = """(() => {
   const postChild = (post) => post.child || DEFAULT_CHILD;
 
   function childPosts() {
-    return state.allPosts.filter((post) => postChild(post) === state.activeChild);
+    return state.allPosts.filter((post) => (
+      postChild(post) === state.activeChild && (isAdmin() || !isHiddenPost(post))
+    ));
   }
 
   function applyFilters() {
@@ -4120,7 +4271,7 @@ APP_JS = """(() => {
       }
       if (state.activeMonth && monthKey(post) !== state.activeMonth) return false;
       if (!query) return true;
-      return normalize([displayTitle(post.title), post.date, post.summary, post.type_label].join(" ")).includes(query);
+      return normalize([postTitle(post), post.date, postSummary(post), post.type_label].join(" ")).includes(query);
     });
   }
 
@@ -4378,15 +4529,16 @@ APP_JS = """(() => {
       + state.posts.map((post) => {
       const thumb = post.thumbnail_url ? ` style="background-image: url('${escapeHtml(post.thumbnail_url)}')"` : "";
       const fallback = post.thumbnail_url ? "" : escapeHtml(post.type_label);
-      const title = displayTitle(post.title);
+      const title = postTitle(post);
       const newMarker = isNewPost(post) ? '<span class="new-pill">NEW</span>' : "";
+      const hiddenMarker = isHiddenPost(post) ? '<span class="hidden-pill">숨김</span>' : "";
       return (
-        `<a class="entry" href="${postPath(post.id)}">`
+        `<a class="entry${isHiddenPost(post) ? " is-hidden-post" : ""}" href="${postPath(post.id)}">`
         + `<span class="entry-thumb"${thumb}>${fallback}</span>`
         + "<span>"
-        + `<span class="entry-kicker"><span class="badge ${post.type}">${escapeHtml(post.type_label)}</span><span>${escapeHtml(post.date)}</span>${newMarker}</span>`
+        + `<span class="entry-kicker"><span class="badge ${post.type}">${escapeHtml(post.type_label)}</span><span>${escapeHtml(post.date)}</span>${newMarker}${hiddenMarker}</span>`
         + `<span class="entry-title">${escapeHtml(title)}</span>`
-        + `<span class="entry-summary">${escapeHtml(post.summary)}</span>`
+        + `<span class="entry-summary">${escapeHtml(postSummary(post))}</span>`
         + "</span></a>"
       );
     }).join("");
@@ -4411,7 +4563,7 @@ APP_JS = """(() => {
     if (!content) return;
 
     const figures = Array.from(content.querySelectorAll("figure"));
-    const title = displayTitle(post.title);
+    const title = postTitle(post);
     const items = [];
 
     figures.forEach((figure) => {
@@ -4443,7 +4595,7 @@ APP_JS = """(() => {
     const gallery = document.createElement("div");
     gallery.className = "album-gallery";
     gallery.innerHTML = items.map((item, index) => (
-      `<button class="gallery-item" type="button" data-gallery-index="${index}" aria-label="사진 ${index + 1} 크게 보기" style="background-image: url('${escapeHtml(item.src)}')"></button>`
+      `<button class="gallery-item${isHiddenPhoto(item.src) ? " is-hidden-photo" : ""}" type="button" data-gallery-index="${index}" data-src="${escapeHtml(item.src)}" aria-label="사진 ${index + 1} 크게 보기" style="background-image: url('${escapeHtml(item.src)}')"></button>`
     )).join("");
     const count = document.createElement("p");
     count.className = "gallery-count";
@@ -4504,7 +4656,7 @@ APP_JS = """(() => {
       return (
         `<a class="post-nav-button ${direction}" href="${postPath(post.id)}">`
         + `<span class="post-nav-label">${label}</span>`
-        + `<span class="post-nav-title">${escapeHtml(displayTitle(post.title))}</span>`
+        + `<span class="post-nav-title">${escapeHtml(postTitle(post))}</span>`
         + '</a>'
       );
     };
@@ -4716,6 +4868,149 @@ APP_JS = """(() => {
     }
   }
 
+  // 글 상세의 관리자 도구. body.is-admin 일 때만 보인다(CSS).
+  function postAdminBarHtml(edit) {
+    const edited = Boolean(edit && (edit.hidden || edit.title || edit.content));
+    return (
+      '<div class="post-admin-bar">'
+      + '<button type="button" data-post-action="title">제목 수정</button>'
+      + '<button type="button" data-post-action="body">본문 수정</button>'
+      + `<button type="button" data-post-action="hide">${edit?.hidden ? "되살리기" : "숨기기"}</button>`
+      + (edited ? '<button type="button" data-post-action="reset">원래대로</button>' : "")
+      + "</div>"
+      + '<div class="post-edit-actions" hidden>'
+      + '<span>본문을 직접 고친 뒤 저장하세요. 사진도 지울 수 있어요.</span>'
+      + '<button type="button" class="is-primary" data-post-action="save">저장</button>'
+      + '<button type="button" data-post-action="cancel">취소</button>'
+      + "</div>"
+    );
+  }
+
+  // 본문 속 사진 중 숨긴 것. 방문자에게서는 빼고, 관리자에게는 흐리게 둔다.
+  // 라이트박스 목록을 만들기 전에 해야 번호가 맞는다.
+  function applyHiddenPhotos(container) {
+    if (!container) return;
+    container.querySelectorAll("figure img").forEach((image) => {
+      const src = sameOriginPath(image.getAttribute("src") || image.src);
+      if (!isHiddenPhoto(src)) return;
+      const figure = image.closest("figure");
+      if (isAdmin()) figure.classList.add("is-hidden-photo");
+      else figure.remove();
+    });
+  }
+
+  // 라이트박스를 연 채로 사진을 숨기거나 되살렸을 때. 목록을 다시 그리면
+  // 열려 있는 라이트박스의 순번이 어긋나므로 표시만 바꾸고, 닫을 때 다시 그린다.
+  function markHiddenPhotoNodes() {
+    document.querySelectorAll(".photo-cell img, .detail-content figure img").forEach((image) => {
+      const src = sameOriginPath(image.getAttribute("src") || image.src);
+      image.closest("figure").classList.toggle("is-hidden-photo", isHiddenPhoto(src));
+    });
+    document.querySelectorAll(".gallery-item[data-src]").forEach((button) => {
+      button.classList.toggle("is-hidden-photo", isHiddenPhoto(button.dataset.src));
+    });
+  }
+
+  // 편집기에서 붙여 넣은 것까지 결과는 모든 방문자에게 그려진다. 스크립트와
+  // 이벤트 속성을 뺀다. 서버(/api/edits)가 한 번 더 막는다.
+  function sanitizeEditedHtml(html) {
+    const box = document.createElement("template");
+    box.innerHTML = html;
+    box.content.querySelectorAll("script, style, iframe, object, embed, link, meta").forEach((node) => node.remove());
+    box.content.querySelectorAll("*").forEach((element) => {
+      for (const attr of Array.from(element.attributes)) {
+        if (/^on/i.test(attr.name) || attr.name === "contenteditable"
+            || /^\s*javascript:/i.test(attr.value)) {
+          element.removeAttribute(attr.name);
+        }
+      }
+    });
+    return box.innerHTML.trim();
+  }
+
+  async function saveEdit(postId, fields) {
+    const result = await adminRequest("/api/edits", "POST", { post_id: String(postId), ...fields });
+    if (!result) {
+      window.alert(adminMessage.textContent || "저장하지 못했습니다.");
+      return false;
+    }
+    if (result.edit) state.edits.posts[String(postId)] = result.edit;
+    else delete state.edits.posts[String(postId)];
+    refreshAfterEdit();
+    return true;
+  }
+
+  async function setPhotoHidden(src, postId, hidden) {
+    const result = await adminRequest("/api/edits/photo", "POST", {
+      photo_id: src, post_id: String(postId || ""), hidden,
+    });
+    if (!result) {
+      window.alert(adminMessage.textContent || "저장하지 못했습니다.");
+      return false;
+    }
+    if (hidden) state.edits.hiddenPhotos.add(src);
+    else state.edits.hiddenPhotos.delete(src);
+    return true;
+  }
+
+  // 수정본이 바뀌었거나 관리자 모드를 켜고 껐을 때. 숨김은 개수·목록·이전/다음
+  // 글까지 바꾸므로 지금 화면을 통째로 다시 그린다.
+  function refreshAfterEdit() {
+    if (!state.allPosts.length) return;
+    recomputeCounts();
+    if (state.selectedId !== null) {
+      state.detailPosts = childPosts().filter((post) => post.type === state.activeType);
+      renderTabs();
+      loadDetail(state.selectedId);
+    } else {
+      renderMonthOptions();
+      refreshView();
+    }
+  }
+
+  function startBodyEdit() {
+    const post = state.detailPost;
+    const content = detail.querySelector(".detail-content");
+    if (!post || !content) return;
+    const editor = document.createElement("div");
+    editor.className = "detail-content is-editing";
+    editor.contentEditable = "true";
+    // 화면용 장식(앨범 격자·좋아요)이 붙기 전의 본문으로 고친다.
+    editor.innerHTML = postEdit(post.id)?.content ?? post.content ?? "";
+    cleanDetailContent(editor);
+    content.replaceWith(editor);
+    detail.querySelector(".post-admin-bar").hidden = true;
+    detail.querySelector(".post-edit-actions").hidden = false;
+    editor.focus();
+  }
+
+  async function handlePostAction(action) {
+    const post = state.detailPost;
+    if (!post || !isAdmin()) return;
+    const edit = postEdit(post.id);
+    if (action === "title") {
+      const next = window.prompt("제목 (비우면 원래 제목으로 돌아갑니다)", postTitle(post));
+      if (next === null) return;
+      const trimmed = next.trim();
+      await saveEdit(post.id, { title: trimmed && trimmed !== displayTitle(post.title) ? trimmed : null });
+    } else if (action === "body") {
+      startBodyEdit();
+    } else if (action === "save") {
+      const editor = detail.querySelector(".detail-content.is-editing");
+      if (!editor) return;
+      await saveEdit(post.id, { content: sanitizeEditedHtml(editor.innerHTML) });
+    } else if (action === "cancel") {
+      loadDetail(post.id);
+    } else if (action === "hide") {
+      const hide = !edit?.hidden;
+      if (hide && !window.confirm("이 글을 숨길까요? 방문자에게서 사라지고, 관리자 모드에서 언제든 되살릴 수 있어요.")) return;
+      await saveEdit(post.id, { hidden: hide });
+    } else if (action === "reset") {
+      if (!window.confirm("고친 제목·본문과 숨김을 모두 버리고 원래대로 되돌릴까요?")) return;
+      await saveEdit(post.id, { reset: true });
+    }
+  }
+
   async function loadDetail(id) {
     state.selectedId = Number(id);
     detail.innerHTML = '<div class="empty">불러오는 중</div>';
@@ -4724,19 +5019,31 @@ APP_JS = """(() => {
       const response = await fetch(`/data/posts/${state.selectedId}.json`);
       if (!response.ok) throw new Error("detail failed");
       const post = await response.json();
-      const title = displayTitle(post.title);
+      state.detailPost = post;
+      const edit = postEdit(post.id);
+      const title = postTitle(post);
       const newMarker = isNewPost(post) ? '<span class="new-pill">NEW</span>' : "";
       const backPath = `/?type=${encodeURIComponent(post.type)}`;
+      const back = `<a class="detail-back" href="${backPath}">‹ ${escapeHtml(post.type_label)} 목록으로</a>`;
+      if (edit?.hidden && !isAdmin()) {
+        detail.innerHTML = back + '<div class="empty">관리자가 숨긴 글입니다.</div>';
+        document.title = `${activeChild().name}의 키즈노트`;
+        return;
+      }
       detail.innerHTML = (
-        `<a class="detail-back" href="${backPath}">‹ ${escapeHtml(post.type_label)} 목록으로</a>`
+        back
         + `<h2 class="detail-title">${escapeHtml(title)}</h2>`
-        + `<div class="detail-meta"><span class="badge ${post.type}">${escapeHtml(post.type_label)}</span><span>${escapeHtml(post.date)}</span>${newMarker}</div>`
-        + `<div class="detail-content">${post.content || ""}</div>`
+        + `<div class="detail-meta"><span class="badge ${post.type}">${escapeHtml(post.type_label)}</span><span>${escapeHtml(post.date)}</span>${newMarker}`
+        + `${edit?.hidden ? '<span class="hidden-pill">숨김</span>' : ""}`
+        + `${edit && (edit.title || edit.content) ? '<span class="edited-pill">수정됨</span>' : ""}</div>`
+        + postAdminBarHtml(edit)
+        + `<div class="detail-content">${edit?.content ?? post.content ?? ""}</div>`
         + commentSectionHtml()
         + renderPostNav()
       );
       document.title = `${title} | ${activeChild().name}의 키즈노트`;
       cleanDetailContent(detail.querySelector(".detail-content"));
+      applyHiddenPhotos(detail.querySelector(".detail-content"));
       state.lightboxItems = [];
       enhanceMediaLightbox(post);
       enhancePhotoLikes(post);
@@ -5134,6 +5441,7 @@ APP_JS = """(() => {
     }
     lightboxPrev.hidden = state.lightboxItems.length < 2;
     lightboxNext.hidden = state.lightboxItems.length < 2;
+    renderLightboxHideButton();
     renderLightboxCommentButton();
     renderLightboxCommentPeek();
     ensureLightboxCommentPeek();
@@ -5151,9 +5459,35 @@ APP_JS = """(() => {
     window.requestAnimationFrame(resetLightboxZoom);
   }
 
+  // 관리자만. 키즈노트 사진(/wp-content/...)만 숨긴다 — 올린 사진은 사진 탭에서 내린다.
+  function renderLightboxHideButton() {
+    const item = state.lightboxItems[state.lightboxIndex];
+    // 글째 숨긴 사진은 사진 단위로 되살릴 수 없으니(글을 되살려야 한다) 버튼을 뺀다.
+    const postHidden = Boolean(item?.post_id && postEdit(item.post_id)?.hidden);
+    const can = isAdmin() && item && isKidsnotePhoto(item.src) && (isHiddenPhoto(item.src) || !postHidden);
+    lightboxHidePhoto.hidden = !can;
+    lightbox.classList.toggle("is-hidden-photo", Boolean(isAdmin() && item && (isHiddenPhoto(item.src) || postHidden)));
+    if (can) lightboxHidePhoto.textContent = isHiddenPhoto(item.src) ? "되살리기" : "숨기기";
+  }
+
+  async function toggleLightboxPhotoHidden() {
+    const item = state.lightboxItems[state.lightboxIndex];
+    if (!item || !isKidsnotePhoto(item.src)) return;
+    if (await setPhotoHidden(item.src, item.post_id, !isHiddenPhoto(item.src))) {
+      state.editsDirty = true;
+      renderLightboxHideButton();
+      markHiddenPhotoNodes();
+    }
+  }
+
   function closeLightbox() {
     closeLightboxComments();
     lightbox.hidden = true;
+    lightbox.classList.remove("is-hidden-photo");
+    if (state.editsDirty) {
+      state.editsDirty = false;
+      refreshAfterEdit();
+    }
     state.lightboxZoom = LIGHTBOX_MIN_ZOOM;
     state.lightboxDrag = null;
     state.lightboxPinch = null;
@@ -5388,16 +5722,19 @@ APP_JS = """(() => {
     adminBanner.hidden = !isAdmin();
   }
 
+  // 숨긴 글·사진이 관리자에게만 보이므로 모드를 바꾸면 화면도 다시 그린다.
   function enterAdmin(passcode) {
     state.adminPasscode = passcode;
     window.sessionStorage.setItem("kidsnote.admin", passcode);
     renderAdminState();
+    refreshAfterEdit();
   }
 
   function exitAdmin() {
     state.adminPasscode = "";
     window.sessionStorage.removeItem("kidsnote.admin");
     renderAdminState();
+    refreshAfterEdit();
   }
 
   function openAdminModal() {
@@ -5857,8 +6194,14 @@ APP_JS = """(() => {
     }
   }
 
+  // 숨긴 사진과 숨긴 글의 사진은 방문자에게서 빠진다. 관리자에게는 남는다.
+  const photoIsHidden = (photo) => isHiddenPhoto(photo.src)
+    || Boolean(photo.post_id && postEdit(photo.post_id)?.hidden);
+
   function childPhotos() {
-    return state.photos.filter((photo) => (photo.child || DEFAULT_CHILD) === state.activeChild);
+    return state.photos.filter((photo) => (
+      (photo.child || DEFAULT_CHILD) === state.activeChild && (isAdmin() || !photoIsHidden(photo))
+    ));
   }
 
   // 무작위 배치.
@@ -5902,6 +6245,7 @@ APP_JS = """(() => {
         date: photo.date || "",
         caption: photo.caption || "",
         post_id: photo.post_id,
+        hidden: photoIsHidden(photo),
       })),
       ...childUploads().map((item) => ({
         kind: "upload",
@@ -6313,9 +6657,18 @@ APP_JS = """(() => {
         return `<figure class="photo-cell video-cell" data-video-id="${escapeHtml(item.id)}">`
           + thumbOf(item) + like + caption + "</figure>";
       }
-      return `<figure class="photo-cell" data-photo-index="${lightboxOf.get(item)}">`
+      // 키즈노트 사진은 관리자가 숨기거나 되살린다. 올린 사진은 사진 탭에서 내린다.
+      // 글째 숨겨서 흐린 사진에는 버튼을 달지 않는다 — 사진 단위로 누르면 숨김
+      // 목록에 하나 더 쌓일 뿐 화면은 그대로다. 그 사진은 글을 되살려야 돌아온다.
+      const own = isHiddenPhoto(item.src);
+      const hide = item.kind === "photo" && (own || !item.hidden)
+        ? `<button class="admin-delete" type="button" data-hide-photo="${escapeHtml(item.src)}"`
+          + ` data-post-id="${escapeHtml(item.post_id || "")}"`
+          + ` aria-label="${own ? "사진 되살리기" : "사진 숨기기"}">${own ? "↺" : "🗑"}</button>`
+        : "";
+      return `<figure class="photo-cell${item.hidden ? " is-hidden-photo" : ""}" data-photo-index="${lightboxOf.get(item)}">`
         + `<img src="${escapeHtml(item.src)}" alt="${escapeHtml(item.caption || "")}" loading="lazy">`
-        + like + caption + "</figure>";
+        + like + caption + hide + "</figure>";
     }).join("");
 
     const more = photos.length > shown.length
@@ -6373,7 +6726,8 @@ APP_JS = """(() => {
     }
 
     try {
-      const response = await fetch("/data/posts.json");
+      // 수정본을 먼저 받아야 숨긴 글이 한 번 떴다 사라지지 않는다.
+      const [response] = await Promise.all([fetch("/data/posts.json"), loadEdits()]);
       if (!response.ok) throw new Error("list failed");
       const manifest = await response.json();
       state.allPosts = manifest.posts || [];
@@ -6443,7 +6797,16 @@ APP_JS = """(() => {
     if (chip) setActiveChild(chip.dataset.child);
   });
 
-  entryList.addEventListener("click", (event) => {
+  entryList.addEventListener("click", async (event) => {
+    const hidePhoto = event.target.closest("[data-hide-photo]");
+    if (hidePhoto) {
+      event.preventDefault();
+      event.stopPropagation();
+      const src = hidePhoto.dataset.hidePhoto;
+      if (await setPhotoHidden(src, hidePhoto.dataset.postId, !isHiddenPhoto(src))) refreshAfterEdit();
+      return;
+    }
+
     const del = event.target.closest("[data-delete-video]");
     if (del) {
       event.preventDefault();
@@ -6632,6 +6995,13 @@ APP_JS = """(() => {
   });
 
   detail.addEventListener("click", (event) => {
+    const postAction = event.target.closest("[data-post-action]");
+    if (postAction) {
+      event.preventDefault();
+      handlePostAction(postAction.dataset.postAction);
+      return;
+    }
+
     const del = event.target.closest("[data-delete-comment]");
     if (del) {
       event.preventDefault();
@@ -6728,6 +7098,7 @@ APP_JS = """(() => {
     if (event.target.closest(".lightbox-zoom-in")) changeLightboxZoom(LIGHTBOX_ZOOM_STEP);
     if (event.target.closest(".lightbox-zoom-reset")) resetLightboxZoom();
     if (event.target.closest(".lightbox-download")) downloadLightboxImage();
+    if (event.target.closest(".lightbox-hide-photo")) toggleLightboxPhotoHidden();
   });
 
   lightboxImage.addEventListener("load", resetLightboxZoom);
