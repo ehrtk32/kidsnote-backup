@@ -479,11 +479,12 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
   `exported_at` 이 24시간을 넘기면 경보다. dispatch 가 204 를 받아도 쿠키·노션·export·배포
   중 어디가 죽었을 수 있는데, `exported_at` 이 안 움직이는 것만이 그 전부를 덮는 신호다.
 - **알림은 ntfy 로 간다(2026-12-03).** 앱을 따로 만들지 않았다 — 받는 사람은 ntfy 앱에서
-  토픽을 구독한다. 토픽이 둘이고 섞지 않는다:
+  토픽을 구독한다. 토픽이 셋이고 섞지 않는다:
 
-      NTFY_TOPIC      가족용. 새 키즈노트 글 + 사진·영상 업로드 + 새 댓글
-                      GitHub 시크릿(정적 워크플로) + Pages 시크릿(production 만)
-      NTFY_OPS_TOPIC  관리자용. cron-worker 의 notify("error") 전부. Worker 시크릿
+      NTFY_TOPIC          가족용. 새 키즈노트 글 + 사진·영상 업로드
+                          GitHub 시크릿(정적 워크플로) + Pages 시크릿(production 만)
+      NTFY_COMMENT_TOPIC  댓글 전용. Pages 시크릿(production 만). 없으면 댓글 알림은 안 간다
+      NTFY_OPS_TOPIC      관리자용. cron-worker 의 notify("error") 전부. Worker 시크릿
 
   새 글은 정적 워크플로가 배포 **전** 라이브 `posts.json` 을 떠 두고 배포 뒤 dist 와
   id 를 비교해 한 통으로 묶어 보낸다(`.github/scripts/notify-new-posts.py`). 배포 전
@@ -491,13 +492,16 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
   업로드는 브라우저가 묶음을 다 올린 뒤 `/api/uploads/done` 을 한 번 부른다. 사진마다
   보내면 30장에 폰이 30번 운다. 중간에 끊기면 알림만 빠진다. MYBOX 폴더 동기화는
   알리지 않는다(upsert 라 다시 누르면 같은 영상이 또 "새 영상" 이 된다).
-  댓글은 `/api/comments` POST 가 한 건마다 바로 보낸다(묶지 않음, 도배는 1분 10개 한도가
+  댓글은 **가족 토픽과 다른 토픽**으로 간다(2026-12-05 사용자가 따로 받기를 원했다).
+  `NTFY_COMMENT_TOPIC` 이 없을 때 가족 토픽으로 대신 보내면 안 된다 — `pushNotify` 의
+  topic 인자는 기본값이 NTFY_TOPIC 이라 undefined 를 넘기면 그리로 새므로 `|| ""` 로 넘긴다.
+  `/api/comments` POST 가 한 건마다 바로 보낸다(묶지 않음, 도배는 1분 10개 한도가
   막는다). 제목은 "{이름} 님의 새 댓글", 본문은 대상 + 댓글 120자, 누르면 그 글·영상·사진
   (`/photos/{photoRouteId}/` — 서버에 같은 해시를 복사해 뒀다)이 열린다. 대상 이름은
   브라우저가 보낸 걸 믿지 않고 서버가 찾는다(영상=D1, 글=`post_edits` 제목 > 정적
   `data/posts/{id}.json`). 쓴 사람 폰도 울린다 — ntfy 에는 보낸 사람 빼기가 없다.
-  **프로덕션에 시험 댓글을 달면 가족 폰이 울린다.** 확인은 로컬에서 `--binding NTFY_TOPIC=<임의>`
-  로 하고 `https://ntfy.sh/<임의>/json?poll=1` 로 읽는다.
+  **프로덕션에 시험 댓글을 달면 댓글 구독자 폰이 울린다.** 확인은 로컬에서 `--binding NTFY_TOPIC=<임의>`
+  로 하고(댓글은 `NTFY_COMMENT_TOPIC`) `https://ntfy.sh/<임의>/json?poll=1` 로 읽는다.
   Pages 시크릿을 preview 에 넣지 않은 건 일부러다 — 프리뷰에서 시험 삼아 올린 게
   가족 폰을 울리면 안 된다.
   **토픽 이름이 곧 열쇠다.** 아는 사람은 누구나 읽고 쓸 수 있다(사이트가 주소만 알면

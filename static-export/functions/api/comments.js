@@ -163,7 +163,7 @@ async function notifyComment(env, request, { type, id, author, body }) {
     message: `${target.label ? `${target.label}에 · ` : ""}${clip(body, NOTIFY_BODY_MAX)}`,
     click: target.click,
     tags: ["speech_balloon"],
-  });
+  }, env.NTFY_COMMENT_TOPIC || "");
 }
 
 export async function onRequestPost({ request, env, waitUntil }) {
@@ -227,6 +227,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
       .bind(bucketKey, now + RATE_WINDOW_MS, now, now, now, now + RATE_WINDOW_MS, now),
   ]);
 
+  // 댓글 알림은 전용 토픽(NTFY_COMMENT_TOPIC)으로 간다. 새 글·업로드 알림과
+  // 따로 구독·끄기를 할 수 있게 하려는 것이다(2026-12-05 사용자 요청).
   // 댓글은 사진 업로드와 달리 한 번에 하나씩 쓰므로 묶지 않고 바로 보낸다.
   // 도배는 위의 1분 10개 한도가 같이 막는다. 응답을 기다리게 하지 않는다.
   waitUntil(notifyComment(env, request, { type, id, author, body }));

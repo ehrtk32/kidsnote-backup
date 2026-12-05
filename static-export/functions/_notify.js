@@ -14,8 +14,14 @@
 export const SITE = "https://seoi-kidsnote.pages.dev";
 export const CHILD_NAMES = { seoi: "서이", second: "살구" };
 
-export async function pushNotify(env, { title, message, click, tags }) {
-  const topic = env.NTFY_TOPIC;
+/**
+ * `topic` 을 주면 그 토픽으로, 안 주면 가족 토픽(NTFY_TOPIC)으로 보낸다.
+ * 댓글은 NTFY_COMMENT_TOPIC 으로 따로 간다 — 새 글·업로드와 섞지 않는다.
+ * 넘겨받은 토픽이 비어 있으면(시크릿 미설정) 보내지 않는다 — undefined 를 넘기면
+ * 기본값(가족 토픽)이 끼어드니 부르는 쪽이 "" 로 넘길 것. 가족 토픽으로
+ * 대신 보내지 않는 게 요점이다.
+ */
+export async function pushNotify(env, { title, message, click, tags }, topic = env.NTFY_TOPIC) {
   if (!topic) return;
   try {
     const response = await fetch(env.NTFY_SERVER || "https://ntfy.sh", {
