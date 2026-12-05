@@ -481,7 +481,7 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
 - **알림은 ntfy 로 간다(2026-12-03).** 앱을 따로 만들지 않았다 — 받는 사람은 ntfy 앱에서
   토픽을 구독한다. 토픽이 둘이고 섞지 않는다:
 
-      NTFY_TOPIC      가족용. 새 키즈노트 글 + 사진·영상 업로드
+      NTFY_TOPIC      가족용. 새 키즈노트 글 + 사진·영상 업로드 + 새 댓글
                       GitHub 시크릿(정적 워크플로) + Pages 시크릿(production 만)
       NTFY_OPS_TOPIC  관리자용. cron-worker 의 notify("error") 전부. Worker 시크릿
 
@@ -491,6 +491,13 @@ Worker 시크릿: `GH_DISPATCH_TOKEN` (GitHub classic PAT, repo·workflow 스코
   업로드는 브라우저가 묶음을 다 올린 뒤 `/api/uploads/done` 을 한 번 부른다. 사진마다
   보내면 30장에 폰이 30번 운다. 중간에 끊기면 알림만 빠진다. MYBOX 폴더 동기화는
   알리지 않는다(upsert 라 다시 누르면 같은 영상이 또 "새 영상" 이 된다).
+  댓글은 `/api/comments` POST 가 한 건마다 바로 보낸다(묶지 않음, 도배는 1분 10개 한도가
+  막는다). 제목은 "{이름} 님의 새 댓글", 본문은 대상 + 댓글 120자, 누르면 그 글·영상·사진
+  (`/photos/{photoRouteId}/` — 서버에 같은 해시를 복사해 뒀다)이 열린다. 대상 이름은
+  브라우저가 보낸 걸 믿지 않고 서버가 찾는다(영상=D1, 글=`post_edits` 제목 > 정적
+  `data/posts/{id}.json`). 쓴 사람 폰도 울린다 — ntfy 에는 보낸 사람 빼기가 없다.
+  **프로덕션에 시험 댓글을 달면 가족 폰이 울린다.** 확인은 로컬에서 `--binding NTFY_TOPIC=<임의>`
+  로 하고 `https://ntfy.sh/<임의>/json?poll=1` 로 읽는다.
   Pages 시크릿을 preview 에 넣지 않은 건 일부러다 — 프리뷰에서 시험 삼아 올린 게
   가족 폰을 울리면 안 된다.
   **토픽 이름이 곧 열쇠다.** 아는 사람은 누구나 읽고 쓸 수 있다(사이트가 주소만 알면

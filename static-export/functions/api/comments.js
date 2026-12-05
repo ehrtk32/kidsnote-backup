@@ -24,6 +24,7 @@ import {
   normalizeDeviceId,
   normalizeDeviceName,
 } from "../_lib.js";
+import { pushNotify, SITE } from "../_notify.js";
 
 // 사진의 target_id 는 사진 경로다. photo_likes 의 photo_id 와 같은 값이라,
 // 같은 사진이 두 표에서 같은 이름으로 묶인다.
@@ -96,7 +97,76 @@ export async function onRequestGet({ request, env }) {
   return json({ count: results.length, comments: results });
 }
 
-export async function onRequestPost({ request, env }) {
+// 알림 본문에 넣을 댓글 길이. 폰 잠금화면에서 두세 줄이면 충분하다.
+const NOTIFY_BODY_MAX = 120;
+const NOTIFY_TITLE_MAX = 40;
+
+function clip(text, max) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+// 화면의 photoRouteId 와 같은 값 — /photos/{id}/ 로 사진 한 장을 바로 연다.
+function shuffleKey(seed, text) {
+  let hash = (0x811c9dc5 ^ seed) >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function photoRouteId(src) {
+  return shuffleKey(0, src).toString(16).padStart(8, "0")
+    + shuffleKey(0x9e3779b9, src).toString(16).padStart(8, "0");
+}
+
+/**
+ * 무엇에 단 댓글인지(알림 제목에 붙일 이름)와 눌렀을 때 열 주소.
+ * 제목은 브라우저가 보낸 걸 믿지 않고 여기서 찾는다 — 알림은 가족 폰
+ * 전부에 가므로, 남이 지어낸 제목이 실리면 안 된다. 못 찾으면 이름 없이 보낸다.
+ */
+async function describeTarget(env, request, type, id) {
+  try {
+    if (type === "video") {
+      const row = await env.DB.prepare("SELECT title FROM videos WHERE id = ?").bind(id).first();
+      return { label: row ? `영상 「${clip(row.title, NOTIFY_TITLE_MAX)}」` : "영상", click: `${SITE}/videos/${encodeURIComponent(id)}/` };
+    }
+    if (type === "photo") {
+      return { label: "사진", click: `${SITE}/photos/${photoRouteId(id)}/` };
+    }
+    // 글 제목은 D1 이 아니라 정적 파일에 있다. 관리자가 고친 제목이 있으면 그게 이긴다.
+    let title = "";
+    const edit = await env.DB.prepare("SELECT title FROM post_edits WHERE post_id = ?").bind(id).first();
+    if (edit?.title) {
+      title = edit.title;
+    } else if (/^\d+$/.test(id) && env.ASSETS) {
+      const response = await env.ASSETS.fetch(new URL(`/data/posts/${id}.json`, request.url));
+      if (response.ok) title = (await response.json()).title || "";
+    }
+    title = String(title).replace(/^_\d+\s*/, "");
+    // 키즈노트 글 제목은 "[2026-03-01] 알림장: 👩‍🏫 🌥️ …" 꼴이라 잠금화면에서
+    // 날짜·종류만 남긴다. 관리자가 고친 제목은 이 꼴이 아니면 그대로 간다.
+    const dated = title.match(/^\[(\d{4})-(\d{2})-(\d{2})\]\s*([^:]+):/);
+    if (dated) title = `${Number(dated[2])}월 ${Number(dated[3])}일 ${dated[4].trim()}`;
+    return { label: title ? `「${clip(title, NOTIFY_TITLE_MAX)}」` : "글", click: `${SITE}/posts/${encodeURIComponent(id)}/` };
+  } catch (err) {
+    console.warn("comment notify target lookup failed", String(err));
+    return { label: "", click: `${SITE}/` };
+  }
+}
+
+async function notifyComment(env, request, { type, id, author, body }) {
+  const target = await describeTarget(env, request, type, id);
+  await pushNotify(env, {
+    title: `${author || "익명"} 님의 새 댓글`,
+    message: `${target.label ? `${target.label}에 · ` : ""}${clip(body, NOTIFY_BODY_MAX)}`,
+    click: target.click,
+    tags: ["speech_balloon"],
+  });
+}
+
+export async function onRequestPost({ request, env, waitUntil }) {
   const payload = await readJson(request);
   if (!payload) return badRequest("body must be JSON");
 
@@ -156,6 +226,10 @@ export async function onRequestPost({ request, env }) {
       )
       .bind(bucketKey, now + RATE_WINDOW_MS, now, now, now, now + RATE_WINDOW_MS, now),
   ]);
+
+  // 댓글은 사진 업로드와 달리 한 번에 하나씩 쓰므로 묶지 않고 바로 보낸다.
+  // 도배는 위의 1분 10개 한도가 같이 막는다. 응답을 기다리게 하지 않는다.
+  waitUntil(notifyComment(env, request, { type, id, author, body }));
 
   return json({ ok: true, comment: { author, body, created_at: now } }, 201);
 }
