@@ -12,6 +12,7 @@
  */
 import { json, badRequest, readJson, requireAdmin, normalizeChild } from "../../_lib.js";
 import { pushNotify, CHILD_NAMES, SITE } from "../../_notify.js";
+import { requestTranscode } from "../../_transcode.js";
 
 function count(value) {
   const n = Number(value);
@@ -43,6 +44,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
     click: `${SITE}/`,
     tags: [videos && !photos ? "movie_camera" : "camera"],
   }));
+
+  // 영상이 있으면 재생용 사본(R2)을 바로 만들러 보낸다. 폰 원본은 너무 무겁다.
+  if (videos) waitUntil(requestTranscode(env));
 
   return json({ ok: true, notified: Boolean(env.NTFY_TOPIC) });
 }

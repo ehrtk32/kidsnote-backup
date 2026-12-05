@@ -42,6 +42,12 @@ export async function onRequestGet({ request, env, params }) {
     .first();
 
   if (!row || row.source !== "mybox") return json({ error: "not found" }, 404);
+
+  // 재생용 사본이 R2 에 있으면 그걸 낸다(transcode_videos.py 가 만든다).
+  // 폰 원본은 14Mbps HEVC 에 moov 가 끝에 있어 느린 회선에서 끊긴다.
+  const light = await fromR2(request, env, id);
+  if (light) return light;
+
   if (!env.MYBOX_TOKEN) return json({ error: "server is missing MYBOX_TOKEN" }, 503);
 
   const issued = await myboxGet(
@@ -78,4 +84,34 @@ export async function onRequestGet({ request, env, params }) {
   }
 
   return new Response(upstream.body, { status: upstream.status, headers });
+}
+
+/**
+ * R2 `videos/{id}.mp4` 에서 내준다. 없으면 null — 그때는 MYBOX 를 중계한다.
+ * Range 를 꼭 받아야 한다(탐색, 그리고 iOS 는 범위 없이는 재생을 안 한다).
+ * 사본은 같은 id 로 다시 만들 수 있어서(--force) immutable 로 두지 않는다.
+ */
+async function fromR2(request, env, id) {
+  if (!env.MEDIA) return null;
+  const key = `videos/${id}.mp4`;
+  const object = await env.MEDIA.get(key, { range: request.headers });
+  if (object === null) return null;
+
+  const headers = new Headers();
+  headers.set("Content-Type", "video/mp4");
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Cache-Control", "public, max-age=86400");
+  headers.set("ETag", object.httpEtag);
+
+  if (request.headers.has("range") && object.range) {
+    const r = object.range;
+    const suffix = typeof r.suffix === "number" ? r.suffix : null;
+    const offset = suffix !== null ? object.size - suffix : (r.offset ?? 0);
+    const length = suffix !== null ? suffix : (r.length ?? object.size - offset);
+    headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${object.size}`);
+    headers.set("Content-Length", String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(object.size));
+  return new Response(object.body, { status: 200, headers });
 }

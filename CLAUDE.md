@@ -59,7 +59,7 @@ ping                     상태 + D1 바인딩 확인
 videos                   GET 목록 / POST 추가(관리자)
 videos/[id]              DELETE (관리자)
 videos/[id]/play         재생 정보
-videos/[id]/stream       MYBOX 영상 중계 — content-type 교정 + Range 통과
+videos/[id]/stream       재생 — R2 사본(videos/{id}.mp4) 우선, 없으면 MYBOX 중계(Range 통과)
 comments                 GET / POST (누구나) — 글·영상·사진 공용
                          ?counts=photo 로 사진별 댓글 수를 한 번에
 comments/[id]            DELETE (관리자)
@@ -312,6 +312,20 @@ Worker 를 거치지 않으므로 100MB 요청 한도에 걸리지 않는다. MY
 드라이브에 남는다. 확인 문구에도 그렇게 적혀 있다. 잘못 올린 파일은 MYBOX
 앱에서 직접 지워야 한다.
 
+**MYBOX 영상은 재생용 사본(R2 `videos/{id}.mp4`)으로 재생한다(2026-12-05).** 폰 원본
+(1080p HEVC 14Mbps, moov 가 끝)은 느린 회선에서 끊기고, 범위 요청마다 MYBOX URL 을 새로
+받는다. `static-export/transcode_videos.py` 가 `/stream` 으로 원본을 받아 긴 변 1280 H.264
+(crf 24, 최대 2.5Mbps, faststart)로 바꿔 R2 에 올리고, `/stream` 은 그 키가 있으면 R2 에서,
+없으면 MYBOX 를 중계한다 — D1 은 안 건드린다. 원본은 MYBOX 에 그대로(보관본). 사용자가
+"원본 그대로일 필요 없다" 고 했다. 147MB → 18MB, 20Mbps 에서 재생 시작 2.2s → 0.5s.
+- 도는 곳: 워크플로 `transcode-videos.yml`. ① `/api/uploads/done`(영상 있을 때)과
+  `/api/mybox/sync` 가 workflow_dispatch 로 바로 부른다 — Pages 시크릿 `GH_DISPATCH_TOKEN`
+  이 있어야 한다(`functions/_transcode.js`). ② 정적 배포가 끝날 때마다 한 번(그물).
+  ③ 로컬: `cd static-export && python3 transcode_videos.py` (`--id`, `--force`, `--limit`).
+- 할 일이 없으면 목록만 보고 끝난다. 사본이 생기기 전엔 원본으로 재생된다(느릴 뿐).
+- 영상 삭제(`DELETE /api/videos/{id}`)는 R2 사본도 지운다.
+- 초음파 원본은 원래 ~2.8Mbps H.264 라 크기는 별로 안 준다. 이득은 moov 앞으로 + R2.
+
 **영상 썸네일은 한 번 떠서 그림으로 남긴다(2026-12-05).** MYBOX 에 썸네일 API 가 없어
 영상에서 프레임을 뜬다. 예전엔 `<video>` 를 썸네일로 그냥 두었는데 브라우저가 `bytes=0-끝`
 으로 **영상 전체를 받으려 들어서**, 폰 영상(14Mbps HEVC, 60~250MB)을 열면 목록 썸네일들이
@@ -319,7 +333,6 @@ Worker 를 거치지 않으므로 100MB 요청 한도에 걸리지 않는다. MY
 지금은 프레임을 뜨자마자 JPEG data URL 로 바꾸고 `<video>` 를 놓으며, localStorage
 (`kidsnote.thumb.v1.{id}`, 장당 ~18KB)에 둬서 다음 방문엔 영상을 안 연다. 동시 2개,
 영상 창이 열려 있으면 멈춘다(`pauseThumbs`/`pumpThumbs`). 썸네일을 `<video>` 로 되돌리지 말 것.
-남은 원인은 영상 자체다 — 폰 원본 14Mbps 는 그보다 느린 회선에서 끊긴다. 줄이려면 트랜스코딩이 필요하다.
 
 **영상은 주소를 가진다.** `/videos/{id}/` 로 이동하고 뒤로가기로 목록에
 돌아온다. `/posts/123/` 과 달리 **실제 파일을 만들지 않는다** — 영상 목록은

@@ -21,6 +21,7 @@ import {
   CHILD_KEYS,
 } from "../../_lib.js";
 import { myboxGet, myboxError } from "./_client.js";
+import { requestTranscode } from "../../_transcode.js";
 
 const MAX_FILES = 500;
 
@@ -43,7 +44,7 @@ function parseName(name) {
   return { title: stem, seq: 0 };
 }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, waitUntil }) {
   const body = await readJson(request);
   if (!body) return badRequest("body must be JSON");
 
@@ -117,5 +118,7 @@ export async function onRequestPost({ request, env }) {
     if (chunk.length) await env.DB.batch(chunk);
   }
 
+  // 새로 들어온 영상의 재생용 사본을 만든다(이미 있는 건 워크플로가 건너뛴다).
+  if (videos.length) waitUntil(requestTranscode(env));
   return json({ ok: true, count: videos.length, child, folder });
 }

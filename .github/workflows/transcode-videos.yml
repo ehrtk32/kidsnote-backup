@@ -1,0 +1,51 @@
+name: Transcode videos for playback
+
+# 폰 원본(1080p HEVC 14Mbps, 60~250MB)을 긴 변 1280 H.264 ~2Mbps 재생용
+# 사본으로 바꿔 R2 `videos/{id}.mp4` 에 올린다. /api/videos/{id}/stream 이
+# 사본이 있으면 R2 에서, 없으면 MYBOX 원본을 낸다. 원본은 MYBOX 에 남는다.
+#
+# 언제 도나:
+#   - 사이트에서 영상을 올리면 /api/uploads/done 이 workflow_dispatch 로 부른다
+#     (Pages 시크릿 GH_DISPATCH_TOKEN 이 있을 때).
+#   - 정적 배포 워크플로가 끝날 때마다 한 번 — 위가 빠졌을 때의 그물.
+#   - 손으로: gh workflow run "Transcode videos for playback"
+# 할 일이 없으면 영상 목록만 보고 바로 끝난다.
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Seoi Kidsnote static site"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transcode-videos
+  cancel-in-progress: false
+
+jobs:
+  transcode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg and Python deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install requests boto3
+
+      - name: Transcode missing videos
+        working-directory: static-export
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '88b28a9c6734bd6185852a2804db5469' }}
+        run: python transcode_videos.py
