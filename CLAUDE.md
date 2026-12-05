@@ -322,6 +322,9 @@ Worker 를 거치지 않으므로 100MB 요청 한도에 걸리지 않는다. MY
   `/api/mybox/sync` 가 workflow_dispatch 로 바로 부른다 — Pages 시크릿 `GH_DISPATCH_TOKEN`
   이 있어야 한다(`functions/_transcode.js`). ② 정적 배포가 끝날 때마다 한 번(그물).
   ③ 로컬: `cd static-export && python3 transcode_videos.py` (`--id`, `--force`, `--limit`).
+- **지금은 하루 한 번(②)만 돈다 — 사용자가 정했다(2026-12-05).** `GH_DISPATCH_TOKEN` 을
+  Pages 에 넣지 않았으므로 ①은 아무것도 안 한다. 업로드 직후 몇 분 안에 바꾸려면 저장소
+  하나·Actions 쓰기만 가진 fine-grained PAT 를 그 이름으로 넣으면 코드 수정 없이 켜진다.
 - 할 일이 없으면 목록만 보고 끝난다. 사본이 생기기 전엔 원본으로 재생된다(느릴 뿐).
 - 영상 삭제(`DELETE /api/videos/{id}`)는 R2 사본도 지운다.
 - 초음파 원본은 원래 ~2.8Mbps H.264 라 크기는 별로 안 준다. 이득은 moov 앞으로 + R2.
