@@ -4472,8 +4472,16 @@ APP_JS = """(() => {
         + ' aria-hidden="true">▶</span></span>';
     }
     const stream = `/api/videos/${encodeURIComponent(video.id)}/stream`;
+    // 한 번 뜬 프레임은 기기에 그림으로 남겨 둔다. 다음부터는 영상을 안 연다.
+    const saved = storedThumb(video.id);
+    if (saved) {
+      return '<span class="entry-thumb entry-thumb-video">'
+        + `<img class="entry-thumb-media" src="${escapeHtml(saved)}" alt="" aria-hidden="true">`
+        + '<span class="entry-play" aria-hidden="true">▶</span>'
+        + "</span>";
+    }
     return '<span class="entry-thumb entry-thumb-video">'
-      + `<video class="entry-thumb-media" data-stream="${escapeHtml(stream)}"`
+      + `<video class="entry-thumb-media" data-stream="${escapeHtml(stream)}" data-video-id="${escapeHtml(video.id)}"`
       + ' preload="none" muted playsinline tabindex="-1" aria-hidden="true"></video>'
       + '<span class="entry-play" aria-hidden="true">▶</span>'
       + "</span>";
@@ -4520,7 +4528,75 @@ APP_JS = """(() => {
     }
   }
 
-  function loadThumb(media) {
+  // ---- 썸네일 ----
+  //
+  // 썸네일은 영상 파일에서 한 프레임을 떠 온다(MYBOX 에는 썸네일 API 가 없다).
+  // 예전엔 <video> 를 그대로 썸네일로 두었는데, 브라우저가 그 영상을 **끝까지
+  // 받으려 든다**(bytes=0-끝 요청). 폰 영상은 14Mbps HEVC 라 한 편이 60~250MB 고,
+  // 영상을 열면 목록의 썸네일 대여섯 개가 재생 중인 영상과 대역폭을 나눠 가졌다.
+  // 20Mbps 에서 25초 동안 6초밖에 못 봤다(썸네일을 막으면 22초). 2026-12-05.
+  //
+  // 그래서 이제는:
+  //   - 프레임을 뜨면 바로 그림(JPEG data URL)으로 바꾸고 <video> 를 놓는다.
+  //   - 그 그림을 localStorage 에 둔다 — 다음 방문엔 영상을 아예 안 연다.
+  //   - 한 번에 2개까지만 뜬다.
+  //   - 영상 창이 열려 있는 동안은 뜨지 않고, 뜨던 것도 멈춘다.
+  const THUMB_STORE_PREFIX = "kidsnote.thumb.v1.";
+  const THUMB_WIDTH = 240;
+  const THUMB_CONCURRENCY = 2;
+  const THUMB_TIMEOUT_MS = 20000;
+  const thumbQueue = [];
+  const thumbActive = new Set();
+
+  function storedThumb(id) {
+    return storageGet(THUMB_STORE_PREFIX + id) || "";
+  }
+
+  function releaseMedia(media) {
+    media.removeAttribute("src");
+    try { media.load(); } catch { /* 이미 떨어져 나간 요소 */ }
+  }
+
+  function captureThumb(media) {
+    try {
+      const ratio = media.videoHeight / media.videoWidth || 9 / 16;
+      const canvas = document.createElement("canvas");
+      canvas.width = THUMB_WIDTH;
+      canvas.height = Math.round(THUMB_WIDTH * ratio);
+      canvas.getContext("2d").drawImage(media, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.72);
+    } catch {
+      return "";
+    }
+  }
+
+  function finishThumb(media, dataUrl) {
+    if (!thumbActive.has(media)) return;
+    thumbActive.delete(media);
+    clearTimeout(media._thumbTimer);
+    releaseMedia(media);
+    if (dataUrl) {
+      const id = media.dataset.videoId;
+      // 저장이 꽉 차도 화면에는 그린다. 다음 방문에 다시 뜨면 될 뿐이다.
+      if (id) storageSet(THUMB_STORE_PREFIX + id, dataUrl);
+      const img = Object.assign(document.createElement("img"), {
+        className: "entry-thumb-media",
+        src: dataUrl,
+        alt: "",
+      });
+      img.setAttribute("aria-hidden", "true");
+      media.replaceWith(img);
+    } else {
+      // 실패하면 흔적을 지운다. 깨진 <video> 를 두면 검은 네모가 남아서
+      // 썸네일이 있는 척하게 된다. 코덱을 못 여는 브라우저도 여기로 온다.
+      media.remove();
+    }
+    pumpThumbs();
+  }
+
+  function startThumb(media) {
+    if (!media.isConnected) return pumpThumbs();
+    thumbActive.add(media);
     // preload 를 먼저 올려야 한다. "none" 인 채로 src 만 넣으면 브라우저가
     // 아무것도 받지 않아서 첫 프레임이 영영 안 그려진다.
     media.preload = "metadata";
@@ -4528,26 +4604,52 @@ APP_JS = """(() => {
     // 탐색은 그 위치만 범위 요청으로 받으므로, 뒤로 가도 처음부터 받지 않는다.
     let step = 0;
     const seekOn = () => {
-      if (step >= THUMB_SEEK_STEPS.length || !Number.isFinite(media.duration)) return;
+      if (step >= THUMB_SEEK_STEPS.length || !Number.isFinite(media.duration)) return false;
       const at = Math.min(THUMB_SEEK_STEPS[step], media.duration * 0.9);
       step += 1;
       // 짧은 영상은 두 지점이 같은 곳으로 눌린다. 그대로 넣으면 seeked 가
       // 안 울려서 조용히 멈춘다.
-      if (Math.abs(at - media.currentTime) < 0.05) {
-        seekOn();
-        return;
-      }
+      if (Math.abs(at - media.currentTime) < 0.05) return seekOn();
       media.currentTime = at;
+      return true;
     };
 
-    media.addEventListener("loadedmetadata", seekOn, { once: true });
-    media.addEventListener("seeked", () => {
-      if (frameIsBlank(media)) seekOn();
-    });
+    media.onloadedmetadata = () => {
+      if (!seekOn()) finishThumb(media, captureThumb(media));
+    };
+    // 빈 프레임이면 다음 지점으로. 지점이 다 떨어지면 마지막 것이라도 쓴다.
+    media.onseeked = () => {
+      if (frameIsBlank(media) && seekOn()) return;
+      finishThumb(media, captureThumb(media));
+    };
+    media.onerror = () => finishThumb(media, "");
+    media._thumbTimer = setTimeout(() => finishThumb(media, captureThumb(media)), THUMB_TIMEOUT_MS);
     media.src = media.dataset.stream;
-    // 실패하면 흔적을 지운다. 깨진 <video> 를 두면 검은 네모가 남아서
-    // 썸네일이 있는 척하게 된다. 코덱을 못 여는 브라우저도 여기로 온다.
-    media.addEventListener("error", () => media.remove(), { once: true });
+  }
+
+  function pumpThumbs() {
+    // 영상을 보는 동안은 쉰다 — 재생 중인 영상의 대역폭을 뺏지 않는다.
+    if (!videoModal.hidden) return;
+    while (thumbActive.size < THUMB_CONCURRENCY && thumbQueue.length) {
+      startThumb(thumbQueue.shift());
+    }
+  }
+
+  function loadThumb(media) {
+    if (thumbActive.has(media) || thumbQueue.includes(media)) return;
+    thumbQueue.push(media);
+    pumpThumbs();
+  }
+
+  // 영상 창을 열 때 부른다. 뜨던 썸네일은 내려놓고 줄 맨 앞에 다시 세운다.
+  function pauseThumbs() {
+    for (const media of [...thumbActive]) {
+      thumbActive.delete(media);
+      clearTimeout(media._thumbTimer);
+      media.onloadedmetadata = media.onseeked = media.onerror = null;
+      releaseMedia(media);
+      thumbQueue.unshift(media);
+    }
   }
 
   const thumbLoader = "IntersectionObserver" in window
@@ -6351,6 +6453,7 @@ APP_JS = """(() => {
   async function openVideoModal(id) {
     const video = state.videos.find((item) => item.id === id);
     if (!video) return;
+    pauseThumbs();
     videoModalTitle.textContent = video.title;
     videoModalDate.textContent = videoDateOf(video);
     videoModalDate.hidden = !videoModalDate.textContent;
@@ -6486,6 +6589,7 @@ APP_JS = """(() => {
     if (slot) slot.innerHTML = "";
     videoModalLink.removeAttribute("href");
     document.body.classList.remove("modal-open");
+    pumpThumbs();
   }
 
   async function loadVideos() {
