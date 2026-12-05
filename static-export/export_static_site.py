@@ -1180,6 +1180,21 @@ select {
   font-weight: 600;
 }
 
+.ultra-chip-new {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #d9342b;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 820;
+  line-height: 1;
+}
+
 .ultra-term {
   margin: 0;
   display: inline-flex;
@@ -4628,12 +4643,23 @@ APP_JS = """(() => {
   // 초음파 하위 탭. 자녀 칩은 예전 프로필의 서이/살구 전환과 같은 모양이다.
   // 아직 태어나지 않은 자녀는 주수와 예정일을 같이 보여 준다 — 프로필에서
   // 살구를 없애면서 그 줄이 갈 곳이 여기다.
+  // 하위 탭에도 새 영상 수를 단다. 위의 "초음파" 탭 배지만으로는 서이 쪽을
+  // 보고 있을 때 살구에 새 영상이 왔는지 알 수 없다(2026-12-05 누락 신고).
+  function ultraNewBadge(childKey) {
+    const count = ultrasoundVideos(childKey).filter(isNewVideo).length;
+    return count
+      ? `<span class="ultra-chip-new" aria-label="새 영상 ${count}개">${count}</span>`
+      : "";
+  }
+
   function ultraBarHtml() {
     const current = ultraChild();
     const chips = children.map((child) => (
       `<button class="child-chip" type="button" data-ultra-child="${escapeHtml(child.key)}"`
       + ` aria-pressed="${child.key === current.key ? "true" : "false"}">`
-      + `${escapeHtml(child.name)}<span class="ultra-chip-count">${ultrasoundVideos(child.key).length}</span></button>`
+      + `${escapeHtml(child.name)}<span class="ultra-chip-count">${ultrasoundVideos(child.key).length}</span>`
+      + ultraNewBadge(child.key)
+      + "</button>"
     )).join("");
     const term = !current.birth && current.lmp ? gestation(current.lmp) : null;
     const meta = term
