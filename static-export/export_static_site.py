@@ -1796,14 +1796,15 @@ select {
 }
 
 .new-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 20px;
-  border-radius: 999px;
-  padding: 1px 7px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
   background: #d9342b;
   color: #fff;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 820;
   line-height: 1;
 }
@@ -2330,11 +2331,81 @@ select {
   font-size: 11px;
 }
 
-.photo-cell .like-button {
-  right: 8px;
-  bottom: 8px;
-  padding: 5px 9px;
-  font-size: 12px;
+/* 썸네일 오른쪽 아래: 댓글 수 + 좋아요. 사진을 덜 가리도록 작게 둔다
+   (2026-12-07 "너무 크다"). 손가락으로 누를 자리는 버튼 바깥 여백까지 잡는다. */
+.tile-meta {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tile-meta .like-button,
+.tile-comments {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 20px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgba(16, 18, 17, .5);
+  color: rgba(255, 255, 255, .9);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile-meta .like-button .thumb-icon,
+.tile-comments svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+
+.tile-meta .like-count:empty {
+  display: none;
+}
+
+/* 목록 줄 오른쪽에서는 칸 위에 뜨지 않고 줄 안에 선다. */
+.entry-like .tile-meta {
+  position: static;
+}
+
+.entry-like .tile-meta .like-button,
+.entry-like .tile-comments {
+  min-height: 24px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  background: rgba(16, 18, 17, .45);
+}
+
+.tile-new {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #d9342b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 820;
+  line-height: 1;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .85);
+}
+
+.photo-cell figcaption {
+  left: 6px;
+  bottom: 6px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  line-height: 1.2;
 }
 
 .photo-more {
@@ -2379,11 +2450,13 @@ select {
   border-radius: 0;
 }
 
+/* 제목이 오른쪽 아래 좋아요 묶음과 겹치지 않게 폭을 줄이고 넘치면 줄인다. */
 .video-cell figcaption {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: calc(100% - 16px);
+  display: block;
+  max-width: calc(100% - 76px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 이전/다음. 영상은 제목만으로 구분되는 경우가 많아 몇 번째인지 같이 보인다.
@@ -3836,6 +3909,23 @@ APP_JS = """(() => {
     + "</svg>"
   );
 
+  // 새 항목 표시. "NEW" 글자는 썸네일에서 하트와 부딪혀서 빨간 동그라미 N 으로
+  // 줄였다(2026-12-07 사용자 요청). 목록 줄도 같은 모양을 쓴다.
+  const NEW_PILL = '<span class="new-pill" role="img" aria-label="새 항목" title="새 항목">N</span>';
+
+  // 썸네일 칸의 오른쪽 아래 묶음: 댓글 수(있을 때만) + 좋아요. 댓글 수는 눌리는
+  // 버튼이 아니라 표시다 — 칸을 누르면 상세가 열리고 거기서 댓글을 본다.
+  function tileMetaHtml(likeHtml, commentCount) {
+    const comments = commentCount
+      ? `<span class="tile-comments" role="img" aria-label="댓글 ${commentCount}개">${COMMENT_ICON}${commentCount}</span>`
+      : "";
+    return `<div class="tile-meta">${comments}${likeHtml}</div>`;
+  }
+
+  function tileNewHtml(isNew) {
+    return isNew ? '<span class="tile-new" role="img" aria-label="새 항목">N</span>' : "";
+  }
+
   function likeButtonHtml(src, postId, count) {
     return (
       `<button class="like-button" type="button" data-photo-src="${escapeHtml(src)}"`
@@ -3908,6 +3998,7 @@ APP_JS = """(() => {
     detailPost: null,
     editsDirty: false,
     photoComments: {},  // 사진 경로 → 댓글 수 (뱃지용)
+    videoComments: {},  // 영상 id → 댓글 수 (썸네일 표시용)
     photoCommentPeek: {},  // 사진 경로 → 받아 둔 댓글 목록 (미리보기용)
     lightboxCommentsOpen: false,
     photoSort: window.localStorage.getItem("kidsnote.photoSort") || "date",
@@ -4685,7 +4776,7 @@ APP_JS = """(() => {
     const summary = video.summary
       ? `<span class="entry-summary">${escapeHtml(video.summary)}</span>`
       : "";
-    const newMarker = isNewVideo(video) ? '<span class="new-pill">NEW</span>' : "";
+    const newMarker = isNewVideo(video) ? NEW_PILL : "";
     return (
       '<div class="entry-row">'
       + `<button class="entry" type="button" data-video-id="${escapeHtml(video.id)}">`
@@ -4695,7 +4786,7 @@ APP_JS = """(() => {
       + `<span class="entry-title">${escapeHtml(video.title)}</span>${summary}`
       + "</span></button>"
       // 버튼 안에 버튼을 넣을 수 없어서 형제로 둔다. 앨범 타일의 하트와 같은 이유다.
-      + `<span class="entry-like">${likeButtonHtml(video.id, "", state.photoLikes[video.id] || 0)}</span>`
+      + `<span class="entry-like">${tileMetaHtml(likeButtonHtml(video.id, "", state.photoLikes[video.id] || 0), state.videoComments[video.id])}</span>`
       + `<button class="admin-delete" type="button" data-delete-video="${escapeHtml(video.id)}"`
       + ' aria-label="영상 삭제">🗑</button>'
       + "</div>"
@@ -4730,12 +4821,12 @@ APP_JS = """(() => {
   // 그리드 칸. 사진 격자와 같은 틀을 쓰되 제목이 사진 위에 얹힌다 —
   // "37주차 0일"처럼 제목이 유일한 구분점이라 안 보이면 고를 수가 없다.
   function videoCell(video) {
-    const newMarker = isNewVideo(video) ? '<span class="new-pill">NEW</span>' : "";
     return (
       `<figure class="photo-cell video-cell" data-video-id="${escapeHtml(video.id)}">`
       + thumbOf(video)
-      + likeButtonHtml(video.id, "", state.photoLikes[video.id] || 0)
-      + `<figcaption>${escapeHtml(video.title)}${newMarker}</figcaption>`
+      + tileNewHtml(isNewVideo(video))
+      + tileMetaHtml(likeButtonHtml(video.id, "", state.photoLikes[video.id] || 0), state.videoComments[video.id])
+      + `<figcaption>${escapeHtml(video.title)}</figcaption>`
       + `<button class="admin-delete" type="button" data-delete-video="${escapeHtml(video.id)}"`
       + ' aria-label="영상 삭제">🗑</button>'
       + "</figure>"
@@ -4845,7 +4936,7 @@ APP_JS = """(() => {
       const thumb = post.thumbnail_url ? ` style="background-image: url('${escapeHtml(post.thumbnail_url)}')"` : "";
       const fallback = post.thumbnail_url ? "" : escapeHtml(post.type_label);
       const title = postTitle(post);
-      const newMarker = isNewPost(post) ? '<span class="new-pill">NEW</span>' : "";
+      const newMarker = isNewPost(post) ? NEW_PILL : "";
       const hiddenMarker = isHiddenPost(post) ? '<span class="hidden-pill">숨김</span>' : "";
       return (
         `<a class="entry${isHiddenPost(post) ? " is-hidden-post" : ""}" href="${postPath(post.id)}">`
@@ -5123,6 +5214,7 @@ APP_JS = """(() => {
       renderComments(list, root);
       // 방금 받은 수가 가장 정확하다. 뱃지도 여기서 맞춘다 — 댓글을 달면
       // 다시 불러오므로 따로 세어 둘 필요가 없다.
+      if (type === "video") state.videoComments[id] = list.length;
       if (type === "photo") {
         state.photoComments[id] = list.length;
         state.photoCommentPeek[id] = list;
@@ -5427,7 +5519,7 @@ APP_JS = """(() => {
       state.detailPost = post;
       const edit = postEdit(post.id);
       const title = postTitle(post);
-      const newMarker = isNewPost(post) ? '<span class="new-pill">NEW</span>' : "";
+      const newMarker = isNewPost(post) ? NEW_PILL : "";
       const backPath = `/?type=${encodeURIComponent(post.type)}`;
       const back = `<a class="detail-back" href="${backPath}">‹ ${escapeHtml(post.type_label)} 목록으로</a>`;
       if (edit?.hidden && !isAdmin()) {
@@ -5922,11 +6014,16 @@ APP_JS = """(() => {
   // 넘기면서 장마다 묻을 수는 없다. 그래서 수만 한 번에 받아 둔다.
   async function loadPhotoCommentCounts() {
     try {
-      const response = await fetch("/api/comments?counts=photo");
-      const type = response.headers.get("content-type") || "";
-      if (!response.ok || !type.includes("application/json")) return;
-      const payload = await response.json();
-      state.photoComments = payload.counts || {};
+      // 영상 썸네일에도 댓글 수를 단다. 같은 API 로 한 번 더 받는다.
+      const read = async (kind) => {
+        const response = await fetch(`/api/comments?counts=${kind}`);
+        const type = response.headers.get("content-type") || "";
+        if (!response.ok || !type.includes("application/json")) return null;
+        return (await response.json()).counts || {};
+      };
+      const [photos, videos] = await Promise.all([read("photo"), read("video").catch(() => null)]);
+      if (photos) state.photoComments = photos;
+      if (videos) state.videoComments = videos;
     } catch {
       // 뱃지가 없어도 사진과 댓글은 멀쩡하다.
     }
@@ -7012,7 +7109,7 @@ APP_JS = """(() => {
   // 홈에 서는 올린 사진 한 줄. 글·영상과 같은 .entry 틀을 쓰되 사진이
   // 썸네일 자리에 들어간다. 눌러도 갈 상세가 없으므로 사진 탭으로 보낸다.
   function uploadRow(item) {
-    const newMarker = isNewUploadItem(item) ? '<span class="new-pill">NEW</span>' : "";
+    const newMarker = isNewUploadItem(item) ? NEW_PILL : "";
     return (
       '<div class="entry-row">'
       + `<button class="entry" type="button" data-open-uploads="1">`
@@ -7022,7 +7119,7 @@ APP_JS = """(() => {
       + `<span>${escapeHtml(uploadDate(item))}</span>${newMarker}</span>`
       + `<span class="entry-title">${escapeHtml(item.caption || item.file_name || "올린 사진")}</span>`
       + "</span></button>"
-      + `<span class="entry-like">${likeButtonHtml(item.src, "", state.photoLikes[item.src] || 0)}</span>`
+      + `<span class="entry-like">${tileMetaHtml(likeButtonHtml(item.src, "", state.photoLikes[item.src] || 0), state.photoComments[item.src])}</span>`
       + `<button class="admin-delete" type="button" data-delete-upload="${escapeHtml(item.id)}"`
       + ' aria-label="사진 내리기">🗑</button>'
       + "</div>"
@@ -7057,7 +7154,8 @@ APP_JS = """(() => {
     entryList.innerHTML = bar + warn + `<div class="photo-grid">${items.map((item, index) => (
       `<figure class="photo-cell${item.original_missing ? " is-partial" : ""}" data-upload-index="${index}">`
       + `<img src="${escapeHtml(item.src)}" alt="${escapeHtml(item.caption || "")}" loading="lazy">`
-      + likeButtonHtml(item.src, "", state.photoLikes[item.src] || 0)
+      + tileNewHtml(isNewUploadItem(item))
+      + tileMetaHtml(likeButtonHtml(item.src, "", state.photoLikes[item.src] || 0), state.photoComments[item.src])
       + `<figcaption>${escapeHtml(item.caption || uploadDate(item))}</figcaption>`
       + `<button class="admin-delete" type="button" data-delete-upload="${escapeHtml(item.id)}"`
       + ' aria-label="사진 내리기">🗑</button>'
@@ -7102,7 +7200,10 @@ APP_JS = """(() => {
     });
 
     const cards = shown.map((item) => {
-      const like = likeButtonHtml(item.key, item.post_id, state.photoLikes[item.key] || 0);
+      const like = tileMetaHtml(
+        likeButtonHtml(item.key, item.post_id, state.photoLikes[item.key] || 0),
+        item.kind === "video" ? state.videoComments[item.id] : state.photoComments[item.src],
+      );
       // 영상 타일은 날짜를 보인다. 제목은 대개 IMG_3314 같은 파일 이름이고,
       // 폰에서 타일 폭(~110px)에 둘 다 넣으면 하트와 겹친다. 제목은 목록·상세에 있다.
       const label = item.kind === "video"
