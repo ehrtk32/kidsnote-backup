@@ -235,7 +235,7 @@ jobs:
           INPUT_FORCE_REFRESH: ${{ inputs.force_refresh }}
         run: |
           set -eu
-          ARGS=( "--auth-mode" "session-cookie-env" "--publish-to-notion" "--no-local-save" )
+          ARGS=( "--auth-mode" "auto" "--publish-to-notion" "--no-local-save" )
           if [ -n "${INPUT_LIMIT:-}" ]; then
             case "${INPUT_LIMIT}" in
               ''|*[!0-9]*)
