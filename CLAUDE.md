@@ -322,9 +322,15 @@ Worker 를 거치지 않으므로 100MB 요청 한도에 걸리지 않는다. MY
   `/api/mybox/sync` 가 workflow_dispatch 로 바로 부른다 — Pages 시크릿 `GH_DISPATCH_TOKEN`
   이 있어야 한다(`functions/_transcode.js`). ② 정적 배포가 끝날 때마다 한 번(그물).
   ③ 로컬: `cd static-export && python3 transcode_videos.py` (`--id`, `--force`, `--limit`).
-- **지금은 하루 한 번(②)만 돈다 — 사용자가 정했다(2026-12-05).** `GH_DISPATCH_TOKEN` 을
-  Pages 에 넣지 않았으므로 ①은 아무것도 안 한다. 업로드 직후 몇 분 안에 바꾸려면 저장소
-  하나·Actions 쓰기만 가진 fine-grained PAT 를 그 이름으로 넣으면 코드 수정 없이 켜진다.
+- **업로드 즉시 돈다(2026-12-20 켬).** 처음엔 하루 한 번(②)만 돌렸는데, 갤럭시로 찍은
+  4K 60fps HEVC(61Mbps, 3분에 1.47GB)가 변환 전 원본으로 나가 계속 끊겼다. 그래서
+  Pages production 시크릿 `GH_DISPATCH_TOKEN` 을 넣었다 — `ehrtk32/kidsnote-backup` 하나에
+  Actions 쓰기만 가진 fine-grained PAT(1년). 만료되면 ①이 조용히 꺼지고 ②만 남는다(사이트는
+  멀쩡, 새 영상이 하루 늦게 가벼워질 뿐). 갱신은 새로 만들어 클립보드에 복사한 뒤
+  `pbpaste | npx wrangler pages secret put GH_DISPATCH_TOKEN --project-name seoi-kidsnote`
+  (`!` 로 그냥 치면 입력 창이 안 떠 **빈 값**이 들어간다). preview 에는 넣지 않는다.
+  시크릿은 다음 배포부터 적용된다.
+  묶음마다 한 번 부른다. 업로드가 중간에 끊겨 `/done` 이 안 불리면 ②가 줍는다.
 - 할 일이 없으면 목록만 보고 끝난다. 사본이 생기기 전엔 원본으로 재생된다(느릴 뿐).
 - 영상 삭제(`DELETE /api/videos/{id}`)는 R2 사본도 지운다.
 - 초음파 원본은 원래 ~2.8Mbps H.264 라 크기는 별로 안 준다. 이득은 moov 앞으로 + R2.
