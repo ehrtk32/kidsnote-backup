@@ -1011,7 +1011,14 @@ INDEX_HTML = """<!doctype html>
         </div>
         <button class="video-modal-close" type="button" aria-label="닫기">&times;</button>
       </header>
-      <div class="video-modal-frame" id="videoModalFrame"></div>
+      <div class="video-modal-stage">
+        <div class="video-modal-frame" id="videoModalFrame"></div>
+        <span class="video-fs-count" id="videoFsCount" aria-hidden="true"></span>
+        <button class="video-fs-toggle" id="videoFsToggle" type="button" aria-label="전체화면" title="전체화면">
+          <svg class="fs-enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          <svg class="fs-exit" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+        </button>
+      </div>
       <div class="video-modal-comments" id="videoComments"></div>
       <footer class="video-modal-foot">
         <button class="video-step" id="videoPrev" type="button">‹ 이전</button>
@@ -3142,11 +3149,132 @@ body.modal-open {
   background: var(--line);
 }
 
+.video-modal-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+  overflow: hidden;
+}
+
 .video-modal-frame {
   flex: 1;
   min-height: 0;
   aspect-ratio: 16 / 9;
   background: #000;
+}
+
+/* 다음·이전으로 넘길 때 민 쪽에서 들어온다. 새 요소가 붙는 순간 한 번 돈다. */
+.video-modal-frame[data-dir="next"] > * {
+  animation: video-in-next .22s ease-out;
+}
+
+.video-modal-frame[data-dir="prev"] > * {
+  animation: video-in-prev .22s ease-out;
+}
+
+@keyframes video-in-next {
+  from { transform: translateX(28%); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes video-in-prev {
+  from { transform: translateX(-28%); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* 사이트가 직접 거는 전체화면 버튼. 폰 기본 전체화면은 손짓을 가져가서
+   좌우로 넘길 수가 없어서 이쪽을 쓴다. */
+.video-fs-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, .45);
+  color: #fff;
+  opacity: .75;
+  cursor: pointer;
+}
+
+.video-fs-toggle:hover,
+.video-fs-toggle:focus-visible {
+  opacity: 1;
+}
+
+.video-fs-toggle svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.video-fs-toggle .fs-exit,
+.video-modal.is-immersive .video-fs-toggle .fs-enter {
+  display: none;
+}
+
+.video-modal.is-immersive .video-fs-toggle .fs-exit {
+  display: block;
+}
+
+.video-fs-count {
+  display: none;
+}
+
+.video-modal.is-immersive .video-fs-count:not(:empty) {
+  position: absolute;
+  top: 14px;
+  left: 12px;
+  z-index: 2;
+  display: block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .45);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* 전체화면: 브라우저 전체화면(안드로이드·PC)이든, 그게 안 되는 아이폰의
+   화면 꽉 채우기든 같은 모양이다. 모달 틀이 그대로라 영상을 갈아 끼워도
+   전체화면이 풀리지 않는다. */
+.video-modal.is-immersive {
+  padding: 0;
+  background: #000;
+}
+
+.video-modal.is-immersive .video-modal-panel {
+  width: 100%;
+  height: 100dvh;
+  max-height: none;
+  border-radius: 0;
+  background: #000;
+}
+
+.video-modal.is-immersive .video-modal-head,
+.video-modal.is-immersive .video-modal-comments,
+.video-modal.is-immersive .video-modal-foot {
+  display: none;
+}
+
+.video-modal.is-immersive .video-modal-frame {
+  aspect-ratio: auto;
+}
+
+.video-modal.is-immersive .video-modal-frame video {
+  object-fit: contain;
 }
 
 .video-modal-frame video {
@@ -4103,6 +4231,8 @@ APP_JS = """(() => {
   const videoNext = document.getElementById("videoNext");
   const videoStepCount = document.getElementById("videoStepCount");
   const videoLike = document.getElementById("videoLike");
+  const videoFsToggle = document.getElementById("videoFsToggle");
+  const videoFsCount = document.getElementById("videoFsCount");
   const appShell = document.getElementById("appShell");
   const profilePhoto = document.getElementById("profilePhoto");
   const babyDays = document.getElementById("babyDays");
@@ -6561,6 +6691,17 @@ APP_JS = """(() => {
       // MYBOX 에서 가져온 영상. 재생 URL 은 10분짜리 1회용이라 목록에
       // 담아 둘 수 없고, 열 때마다 받아 쓴다.
       videoModalLink.removeAttribute("href");
+      const src = `/api/videos/${encodeURIComponent(id)}/stream`;
+      // 영상 요소 자체가 전체화면이면(안드로이드 크롬은 가로로 돌리면 저절로
+      // 그렇게 된다) 갈아 끼우는 순간 전체화면이 풀린다. 그때는 같은 요소에
+      // 주소만 바꾼다.
+      const current = videoModalFrame.querySelector("video");
+      if (current && document.fullscreenElement === current) {
+        current.src = src;
+        current.play().catch(() => {});
+        loadVideoComments(video.id);
+        return;
+      }
       videoModalFrame.replaceChildren(
         Object.assign(document.createElement("p"), {
           className: "video-loading",
@@ -6574,10 +6715,20 @@ APP_JS = """(() => {
       // MYBOX 가 주는 URL 을 직접 쓰지 않고 /stream 을 거친다. 그쪽 응답이
       // application/octet-stream 이라 <video> 가 거부하기 때문이다.
       const player = document.createElement("video");
-      player.src = `/api/videos/${encodeURIComponent(id)}/stream`;
+      player.src = src;
       player.controls = true;
       player.autoplay = true;
       player.playsInline = true;
+      // 기본 전체화면 버튼은 숨기고(크롬) 사이트 버튼을 쓴다. 아이폰은 숨길 수
+      // 없어서 눌리면 기본 전체화면을 바로 거두고 사이트 전체화면으로 옮긴다 —
+      // 기본 전체화면 안에서는 좌우로 밀어도 페이지가 손짓을 받지 못한다.
+      player.setAttribute("controlslist", "nofullscreen");
+      player.addEventListener("webkitbeginfullscreen", () => {
+        window.setTimeout(() => {
+          try { player.webkitExitFullscreen(); } catch { /* 못 거두면 기본 전체화면 그대로 */ }
+          enterImmersive();
+        }, 0);
+      });
       player.addEventListener("error", () => {
         videoModalFrame.replaceChildren(
           Object.assign(document.createElement("p"), {
@@ -6588,13 +6739,7 @@ APP_JS = """(() => {
       });
       if (videoModal.hidden) return;   // 받는 사이에 닫았다면 그만둔다
       videoModalFrame.replaceChildren(player);
-
-      const slot = document.getElementById("videoComments");
-      if (slot) {
-        slot.innerHTML = commentSectionHtml();
-        wireCommentForm("video", video.id, slot);
-        loadComments("video", video.id, slot);
-      }
+      loadVideoComments(video.id);
       return;
     }
 
@@ -6612,12 +6757,54 @@ APP_JS = """(() => {
     videoModal.hidden = false;
     document.body.classList.add("modal-open");
     videoModalClose.focus();
+    loadVideoComments(video.id);
+  }
 
+  function loadVideoComments(id) {
     const slot = document.getElementById("videoComments");
-    if (slot) {
-      slot.innerHTML = commentSectionHtml();
-      wireCommentForm("video", video.id, slot);
-      loadComments("video", video.id, slot);
+    if (!slot) return;
+    slot.innerHTML = commentSectionHtml();
+    wireCommentForm("video", id, slot);
+    loadComments("video", id, slot);
+  }
+
+  // ---- 사이트 전체화면 ----
+  // 브라우저 전체화면은 영상이 아니라 모달 틀에 건다. 그래야 다음 영상으로
+  // 갈아 끼워도 풀리지 않고, 좌우 손짓도 페이지가 받는다. 아이폰 사파리는
+  // 영상 말고는 전체화면을 허락하지 않아서 화면 꽉 채우기(CSS)로 대신한다.
+  function isImmersive() {
+    return videoModal.classList.contains("is-immersive");
+  }
+
+  function fullscreenNode() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  function enterImmersive() {
+    if (videoModal.hidden || isImmersive()) return;
+    videoModal.classList.add("is-immersive");
+    videoFsToggle.setAttribute("aria-label", "전체화면 끝내기");
+    videoFsToggle.title = "전체화면 끝내기";
+    const request = videoModal.requestFullscreen || videoModal.webkitRequestFullscreen;
+    if (request && document.fullscreenEnabled !== false) {
+      try {
+        const pending = request.call(videoModal, { navigationUI: "hide" });
+        if (pending && pending.catch) pending.catch(() => {});
+      } catch { /* 화면 꽉 채우기로 남는다 */ }
+    }
+  }
+
+  function exitImmersive() {
+    if (!isImmersive()) return;
+    videoModal.classList.remove("is-immersive");
+    videoFsToggle.setAttribute("aria-label", "전체화면");
+    videoFsToggle.title = "전체화면";
+    if (fullscreenNode() === videoModal) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      try {
+        const pending = exit && exit.call(document);
+        if (pending && pending.catch) pending.catch(() => {});
+      } catch { /* 이미 풀렸다 */ }
     }
   }
 
@@ -6640,6 +6827,7 @@ APP_JS = """(() => {
     videoPrev.hidden = !many;
     videoNext.hidden = !many;
     videoStepCount.textContent = many ? `${index + 1} / ${list.length}` : "";
+    videoFsCount.textContent = videoStepCount.textContent;
     videoLike.innerHTML = likeButtonHtml(id, "", state.photoLikes[id] || 0);
     if (!many) return;
     videoPrev.disabled = index <= 0;
@@ -6651,6 +6839,7 @@ APP_JS = """(() => {
     const { list, index } = videoNeighbours(current);
     const next = list[index + delta];
     if (!next) return;
+    videoModalFrame.dataset.dir = delta > 0 ? "next" : "prev";
     // 주소도 같이 바꾼다. 뒤로가기가 영상 하나씩 되짚는 대신 목록으로
     // 바로 돌아가도록 replace 를 쓴다 — 20개를 넘겼다고 뒤로가기를 20번
     // 눌러야 하면 폰에서 쓸 수 없다.
@@ -6664,6 +6853,7 @@ APP_JS = """(() => {
     if (!id) return;
     window.history.pushState({ video: id }, "", `/videos/${encodeURIComponent(id)}/`);
     pushedVideoRoute = true;
+    videoModalFrame.dataset.dir = "";
     openVideoModal(id);
   }
 
@@ -6680,8 +6870,10 @@ APP_JS = """(() => {
 
   function closeVideoModal() {
     if (videoModal.hidden) return;
+    exitImmersive();
     videoModal.hidden = true;
     videoModalFrame.replaceChildren();
+    videoModalFrame.dataset.dir = "";
     const slot = document.getElementById("videoComments");
     if (slot) slot.innerHTML = "";
     videoModalLink.removeAttribute("href");
@@ -7507,9 +7699,16 @@ APP_JS = """(() => {
   // 사진과 같은 손짓으로 넘긴다. <video> 위에서도 먹어야 해서 모달 전체에 건다.
   let videoSwipe = null;
   videoModal.addEventListener("touchstart", (event) => {
-    videoSwipe = event.touches.length === 1
-      ? { x: event.touches[0].clientX, y: event.touches[0].clientY, at: Date.now() }
-      : null;
+    videoSwipe = null;
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    // 영상 아래쪽 컨트롤 줄(재생 위치 막대)을 끄는 손짓을 넘기기로 읽지 않는다.
+    const player = videoModalFrame.querySelector("video");
+    if (player && player.contains(event.target)) {
+      const box = player.getBoundingClientRect();
+      if (touch.clientY > box.bottom - 64) return;
+    }
+    videoSwipe = { x: touch.clientX, y: touch.clientY, at: Date.now() };
   }, { passive: true });
   videoModal.addEventListener("touchend", (event) => {
     const start = videoSwipe;
@@ -7518,10 +7717,32 @@ APP_JS = """(() => {
     if (!touch) return;
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
-    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     if (Date.now() - start.at > SWIPE_MAX_MS) return;
+    // 전체화면에서 아래로 쓸어내리면 전체화면만 끝낸다(폰 기본 동작과 같다).
+    if (isImmersive() && dy > SWIPE_MIN_PX * 1.5 && dy > Math.abs(dx) * 1.5) {
+      exitImmersive();
+      return;
+    }
+    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     stepVideo(dx < 0 ? 1 : -1);
   }, { passive: true });
+  videoFsToggle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (isImmersive()) exitImmersive();
+    else enterImmersive();
+  });
+  // 뒤로가기·Esc 로 브라우저 전체화면이 풀리면 모양도 되돌린다.
+  const onFullscreenChange = () => {
+    if (isImmersive() && fullscreenNode() !== videoModal && document.fullscreenEnabled !== false
+        && (videoModal.requestFullscreen || videoModal.webkitRequestFullscreen)) {
+      // 아이폰처럼 브라우저 전체화면 없이 꽉 채우기만 한 경우는 여기 안 온다.
+      videoModal.classList.remove("is-immersive");
+      videoFsToggle.setAttribute("aria-label", "전체화면");
+      videoFsToggle.title = "전체화면";
+    }
+  };
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onFullscreenChange);
   videoModal.addEventListener("click", (event) => {
     if (event.target === videoModal) leaveVideo();
   });
@@ -7704,6 +7925,10 @@ APP_JS = """(() => {
     // down a lightbox sitting behind it.
     if (event.key === "Escape" && !adminModal.hidden) {
       closeAdminModal();
+      return;
+    }
+    if (event.key === "Escape" && !videoModal.hidden && isImmersive()) {
+      exitImmersive();
       return;
     }
     if (event.key === "Escape" && !videoModal.hidden) {
